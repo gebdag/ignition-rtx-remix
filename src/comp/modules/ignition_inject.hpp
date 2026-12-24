@@ -224,7 +224,7 @@ namespace comp
 		// because the geometry is per-frame and the world transform is identity.
 		void submit_sprites(IDirect3DDevice9* dev, const D3DMATRIX& view);
 		bool build_view(D3DMATRIX& out) const;
-		bool build_projection(D3DMATRIX& out) const;
+		bool build_projection(IDirect3DDevice9* dev, D3DMATRIX& out) const;
 		static D3DMATRIX build_world(const game::ign_object* obj);
 
 		// Logs the first textured face of a mesh the game has just edited, gated by
@@ -294,6 +294,7 @@ namespace comp
 
 		// Snapshot of the scene taken at capture time; the game mutates it during the call.
 		game::ign_scene m_scene{};
+		int32_t m_list_offset[2]{};
 		bool m_scene_valid = false;
 
 		IDirect3DTexture9* m_white_texture = nullptr;

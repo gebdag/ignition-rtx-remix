@@ -1,6 +1,7 @@
 #include "std_include.hpp"
 
 #include "ignition_inject.hpp"
+#include "screen_fit.hpp"
 #include "shared/common/config.hpp"
 
 #include <filesystem>
@@ -335,6 +336,8 @@ namespace comp
 			shared::common::log("Ignition", std::format("failed to hook RunDisplayList @ 0x{:08X}",
 				game::ADDR_RunDisplayList), shared::common::LOG_TYPE::LOG_TYPE_ERROR, true);
 		}
+
+		screen_fit::install();
 	}
 
 	// Keeps the raw page. A device may not exist yet -- textures are uploaded during level load,
@@ -1230,7 +1233,7 @@ namespace comp
 		return true;
 	}
 
-	bool ignition_inject::build_projection(D3DMATRIX& out) const
+	bool ignition_inject::build_projection(IDirect3DDevice9* dev, D3DMATRIX& out) const
 	{
 		if (m_scene.focal_x <= 0 || m_scene.focal_y <= 0 || m_scene.center_x <= 0) {
 			return false;
@@ -1256,19 +1259,31 @@ namespace comp
 			return false;
 		}
 
-		const float half_w = static_cast<float>(m_scene.center_x);
-		const float half_h = static_cast<float>(m_scene.center_y > 0 ? m_scene.center_y : 200);
+		float target_w = 0.0f, target_h = 0.0f;
+		if (!screen_fit::target_size(dev, target_w, target_h)) {
+			return false;
+		}
 
-		// Left-handed perspective straight from the focal lengths, so a non-square viewport
-		// (the race view is a letterboxed band) keeps its correct aspect.
+		// Same mapping as the 2D, so the HUD and the world agree on where a game pixel is. The
+		// game never culls sideways -- its left/right test at 0x0044C43C rejects an object only
+		// when it is off both edges at once -- so a wider view has scenery in it.
+		namespace screen = game::screen;
+		const auto map = screen_fit::enabled() ? screen::fit(target_w, target_h)
+			: screen::map{ target_w / screen::WIDTH, target_h / screen::HEIGHT, 0.0f, 0.0f };
+		const auto terms = screen::project(map, target_w, target_h, fx, fy,
+			static_cast<float>(m_scene.center_x + m_list_offset[0]),
+			static_cast<float>(m_scene.center_y + m_list_offset[1]));
+
 		// near_clamp is the game's own near limit in view-z units; using it instead of 1.0
 		// keeps the depth range tight enough to be useful.
 		const float near_z = static_cast<float>(m_scene.near_clamp > 0 ? m_scene.near_clamp : 1);
 		const float far_z = 200000.0f;
 
 		memset(&out, 0, sizeof(out));
-		out._11 = fx / half_w;
-		out._22 = fy / half_h;
+		out._11 = terms.m11;
+		out._22 = terms.m22;
+		out._31 = terms.m31;
+		out._32 = terms.m32;
 		out._33 = far_z / (far_z - near_z);
 		out._34 = 1.0f;
 		out._43 = -near_z * far_z / (far_z - near_z);
@@ -1305,6 +1320,8 @@ namespace comp
 		if (first_of_frame)
 		{
 			m_scene = *scene;
+			m_list_offset[0] = game::get_list_offset()[0];
+			m_list_offset[1] = game::get_list_offset()[1];
 			m_scene_valid = true;
 			m_queue.clear();
 			m_sprites.clear();
@@ -1704,9 +1721,11 @@ namespace comp
 	void ignition_inject::submit(IDirect3DDevice9* dev)
 	{
 		D3DMATRIX view{}, projection{};
-		if (!build_view(view) || !build_projection(projection)) {
+		if (!build_view(view) || !build_projection(dev, projection)) {
 			return;
 		}
+
+		screen_fit::s_submitting = true;
 
 		// Here rather than in capture_scene: the game runs several passes per frame and the
 		// queue is only complete once the last one has been merged, so a car's road may still
@@ -1720,10 +1739,12 @@ namespace comp
 		// enough to show up in frame time on its own.
 		if (!m_state_block) {
 			if (FAILED(dev->CreateStateBlock(D3DSBT_ALL, &m_state_block)) || !m_state_block) {
+				screen_fit::s_submitting = false;
 				return;
 			}
 		}
 		else if (FAILED(m_state_block->Capture())) {
+			screen_fit::s_submitting = false;
 			return;
 		}
 
@@ -1841,6 +1862,8 @@ namespace comp
 		s_injecting = false;
 
 		m_state_block->Apply();
+		screen_fit::s_submitting = false;
+		screen_fit::on_world_submitted();
 
 		LARGE_INTEGER submit_end{}, freq{};
 		QueryPerformanceCounter(&submit_end);

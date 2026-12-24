@@ -20,6 +20,7 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 - Wheels lifted out of the road surface, which the original depth-bucket renderer hid
 - Render rate unlocked from the 36 Hz logic tick (game speed unchanged)
 - HUD and menus kept, world raster suppressed
+- Correct aspect ratio on any screen: the 3D view widens, the HUD and menus stay 4:3
 - F4 debug overlay (ImGui)
 
 ## Requirements
@@ -40,8 +41,9 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 6. Go to the `BALTAZAR\DATA` folder.
 7. Make backup copies of `DEFAULT2.PSQ` and `TEST2.PFM` and rename the files `DEFAULT.PSQ` and `TEST.PFM` respectively.
 8. Set graphics options via the nGlide Configurator (Start menu > nGlide > nGlide Configurator).
-9. Set options for increased refresh rate (default 2x speed) or smoothed normals (default on) in `remix-comp-proxy.ini`.
-10. Start the game via `Ign_3dfx.exe`.
+9. Add `rtx.sceneScale = 0.2176` to `rtx.conf`. One metre is 21.76 units in this game.
+10. Set options for increased refresh rate (default 2x speed) or smoothed normals (default on) in `remix-comp-proxy.ini`.
+11. Start the game via `Ign_3dfx.exe`.
 
 ## Building
 

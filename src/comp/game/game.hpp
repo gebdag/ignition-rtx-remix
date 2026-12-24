@@ -162,6 +162,14 @@ namespace comp::game
 	// It is read only for diagnostics, to check our reconstruction against the game's own.
 	constexpr uint32_t ADDR_g_viewMatrix = 0x004A55F0u;
 
+	// Pixel offset the display-list context adds to every vertex after projection. Zero in a race;
+	// the menu uses it to place each car, so the projection has to include it.
+	constexpr uint32_t ADDR_g_listOffset = 0x0048A024u;
+
+	inline const int32_t* get_list_offset() {
+		return reinterpret_cast<const int32_t*>(rebase(ADDR_g_listOffset));
+	}
+
 	inline ign_scene* get_scene() {
 		return *reinterpret_cast<ign_scene**>(rebase(ADDR_g_scene));
 	}

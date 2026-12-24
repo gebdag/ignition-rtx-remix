@@ -6,6 +6,7 @@
 #include "imgui.hpp"
 #include "renderer.hpp"
 #include "ignition_inject.hpp"
+#include "screen_fit.hpp"
 #include "tracer.hpp"
 #include "diagnostics.hpp"
 #include "skinning.hpp"
@@ -134,6 +135,7 @@ namespace comp
 		shared::common::g_shader_cache.clear_cache();
 		tex_addons::init_texture_addons(true);
 		ImGui_ImplDX9_InvalidateDeviceObjects();
+		screen_fit::on_device_reset();
 		const auto hr = m_pIDirect3DDevice9->Reset(pPresentationParameters);
 		tex_addons::init_texture_addons();
 		ImGui_ImplDX9_CreateDeviceObjects();
@@ -149,6 +151,7 @@ namespace comp
 		if (const auto inject = ignition_inject::get()) {
 			inject->on_present();
 		}
+		screen_fit::on_present();
 		auto hr = m_pIDirect3DDevice9->Present(pSourceRect, pDestRect, hDestWindowOverride, pDirtyRegion);
 		if (auto* t = tracer::get()) t->on_present();
 		return hr;
@@ -271,6 +274,10 @@ namespace comp
 				}
 			}
 		}
+
+		RECT source_rect{}, dest_rect{};
+		screen_fit::remap_copy(m_pIDirect3DDevice9, pSourceSurface, pSourceRect, source_rect,
+			pDestSurface, pDestRect, dest_rect);
 		return m_pIDirect3DDevice9->StretchRect(pSourceSurface, pSourceRect, pDestSurface, pDestRect, Filter);
 	}
 
@@ -292,7 +299,11 @@ namespace comp
 		TRACE_IF_ACTIVE(trace_SetRenderTarget, RenderTargetIndex, pRenderTarget);
 		++ignition_inject::s_census.set_render_target;
 		if (RenderTargetIndex != 0) ++ignition_inject::s_census.set_rt_nonzero;
-		return m_pIDirect3DDevice9->SetRenderTarget(RenderTargetIndex, pRenderTarget);
+		const HRESULT hr = m_pIDirect3DDevice9->SetRenderTarget(RenderTargetIndex, pRenderTarget);
+		if (SUCCEEDED(hr) && RenderTargetIndex == 0) {
+			screen_fit::on_set_render_target(m_pIDirect3DDevice9, pRenderTarget);
+		}
+		return hr;
 	}
 
 	HRESULT d3d9ex::D3D9Device::GetRenderTarget(DWORD RenderTargetIndex, IDirect3DSurface9** ppRenderTarget)
@@ -353,7 +364,7 @@ namespace comp
 		// example
 		// g_is_doing_something_special = shared::utils::float_equal(Z, 0.1337f);
 
-		return m_pIDirect3DDevice9->Clear(Count, pRects, Flags, Color, Z, Stencil);
+		return screen_fit::clear(m_pIDirect3DDevice9, Count, pRects, Flags, Color, Z, Stencil);
 	}
 
 	HRESULT d3d9ex::D3D9Device::SetTransform(D3DTRANSFORMSTATETYPE State, CONST D3DMATRIX* pMatrix)
@@ -555,7 +566,8 @@ namespace comp
 	HRESULT d3d9ex::D3D9Device::SetScissorRect(CONST RECT* pRect)
 	{
 		TRACE_IF_ACTIVE(trace_SetScissorRect, pRect);
-		return m_pIDirect3DDevice9->SetScissorRect(pRect);
+		RECT storage{};
+		return m_pIDirect3DDevice9->SetScissorRect(screen_fit::remap_scissor(m_pIDirect3DDevice9, pRect, storage));
 	}
 
 	HRESULT d3d9ex::D3D9Device::GetScissorRect(RECT* pRect)
@@ -625,7 +637,9 @@ namespace comp
 			return D3D_OK;
 		}
 
-		const auto hr = m_pIDirect3DDevice9->DrawPrimitiveUP(PrimitiveType, PrimitiveCount, pVertexStreamZeroData, VertexStreamZeroStride);
+		const auto hr = m_pIDirect3DDevice9->DrawPrimitiveUP(PrimitiveType, PrimitiveCount,
+			screen_fit::remap_draw(m_pIDirect3DDevice9, PrimitiveType, PrimitiveCount, pVertexStreamZeroData, VertexStreamZeroStride),
+			VertexStreamZeroStride);
 		return hr;
 	}
 
@@ -668,6 +682,7 @@ namespace comp
 	{
 		TRACE_IF_ACTIVE(trace_SetVertexDeclaration, pDecl);
 		shared::common::ffp_state::get().on_set_vertex_declaration(pDecl);
+		screen_fit::on_set_vertex_declaration(pDecl);
 		return m_pIDirect3DDevice9->SetVertexDeclaration(pDecl);
 	}
 
@@ -971,6 +986,7 @@ namespace comp
 
 	HRESULT __stdcall d3d9ex::_d3d9::CreateDevice(UINT Adapter, D3DDEVTYPE DeviceType, HWND hFocusWindow, DWORD BehaviorFlags, D3DPRESENT_PARAMETERS* pPresentationParameters, IDirect3DDevice9** ppReturnedDeviceInterface)
 	{
+		screen_fit::on_device_reset();
 		HRESULT hres = m_pIDirect3D9->CreateDevice(Adapter, DeviceType, hFocusWindow, BehaviorFlags, pPresentationParameters, ppReturnedDeviceInterface);
 		shared::common::log("d3d9", "m_pIDirect3D9->CreateDevice", shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, false);
 		if (SUCCEEDED(hres) && *ppReturnedDeviceInterface) {
@@ -1077,6 +1093,7 @@ namespace comp
 
 	HRESULT __stdcall d3d9ex::_d3d9ex::CreateDevice(UINT Adapter, D3DDEVTYPE DeviceType, HWND hFocusWindow, DWORD BehaviorFlags, D3DPRESENT_PARAMETERS* pPresentationParameters, IDirect3DDevice9** ppReturnedDeviceInterface)
 	{
+		screen_fit::on_device_reset();
 		HRESULT hres = m_pIDirect3D9Ex->CreateDevice(Adapter, DeviceType, hFocusWindow, BehaviorFlags, pPresentationParameters, ppReturnedDeviceInterface);
 		shared::common::log("d3d9", "m_pIDirect3D9Ex->CreateDevice", shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, false);
 
