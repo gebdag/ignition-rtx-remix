@@ -1,5 +1,7 @@
 #pragma once
 
+#include "menu_scene.hpp"
+
 namespace comp
 {
 	/*
@@ -15,6 +17,9 @@ namespace comp
 	 * separate display-list path (0x0043E050 / 0x0043F9B0 / 0x00437EC0) and never reach
 	 * RenderScene. Both of its call sites -- the menu and the race -- are genuine 3D, so both
 	 * are forwarded.
+	 *
+	 * The race behind the menu is the exception: a recording of projected triangles that no
+	 * RenderScene ever saw. menu_scene rebuilds it in 3D and it is submitted in its place.
 	 */
 	class ignition_inject final : public shared::common::loader::component_module
 	{
@@ -105,6 +110,10 @@ namespace comp
 		// supply a camera. Submitting here puts our geometry in before nGlide draws.
 		void on_begin_scene_submit();
 
+		// Called in place of drawing the recording behind the menu. False when it has to be drawn
+		// after all.
+		bool show_menu_scene();
+		bool menu_scene_shown() const { return m_menu_shown; }
 
 	private:
 		// Position, flat face normal, UV. Ignition stores no normals and its UVs are per-face,
@@ -176,6 +185,15 @@ namespace comp
 			// Ignition rotates cars and nothing else -- track scenery is always axis aligned
 			// with a fixed translation -- so this is also "can sink into the road".
 			bool dynamic;
+
+			// Neither a car nor something to stand on: loose objects, the train, the menu's cars.
+			bool loose = false;
+
+			// First id of the texture pages it uses, or 0 to look them up in the game's table.
+			int32_t tex_base = 0;
+
+			// 0x00RRGGBB in place of the parts' own, or -1.
+			int32_t colour = -1;
 		};
 
 		// One sprite, anchored in world space. Sprites cannot live in the per-mesh cache: they are
@@ -190,6 +208,9 @@ namespace comp
 			float u0, v0, u1, v1;
 			int32_t tex_id;
 			game::face_material material;
+
+			// World extents, when they are known; the scales are then unused.
+			float half_w = 0.0f, half_h = 0.0f;
 		};
 
 		// Raises cars that Ignition left inside the road, by the measured deficit and no more.
@@ -223,7 +244,7 @@ namespace comp
 		// Expands m_sprites into camera-facing quads and draws them. Separate from the mesh path
 		// because the geometry is per-frame and the world transform is identity.
 		void submit_sprites(IDirect3DDevice9* dev, const D3DMATRIX& view);
-		bool build_view(D3DMATRIX& out) const;
+		static void build_view(const game::ign_scene& scene, D3DMATRIX& out);
 		bool build_projection(IDirect3DDevice9* dev, D3DMATRIX& out) const;
 		static D3DMATRIX build_world(const game::ign_object* obj);
 
@@ -291,6 +312,26 @@ namespace comp
 		IDirect3DVertexBuffer9* m_sprite_buffer = nullptr;
 		uint32_t m_sprite_buffer_verts = 0;
 		uint32_t m_last_sprites = 0;
+
+		// Queues one of the menu's cars in front of the rebuilt scene. The game draws each through a
+		// camera of its own, and Remix takes one camera per frame, so the car is brought to where the
+		// scene's camera sees it at the same place and size.
+		void capture_menu_car(IDirect3DDevice9* dev, const game::ign_scene& scene, game::ign_object** objects);
+
+		struct menu_button { float x, y, half_w, half_h; uint32_t colour; };
+		static bool take_menu_button(int32_t px, int32_t py, menu_button& out);
+		static game::ign_mesh* menu_disc();
+		static void clear_behind(const mesh_geometry& geo, const D3DMATRIX& to_view, float focal_x, float focal_y,
+		                         float center_x, float center_y);
+
+		static constexpr int32_t MENU_NEAR = 4;
+		static constexpr float MENU_CAR_DEPTH = 40.0f;
+		static constexpr float MENU_DISC_BEHIND = 6.0f;
+		static constexpr float DISC_RADIUS = 1000.0f;
+
+		menu_scene::frame m_menu;
+		bool m_menu_shown = false;       // this frame's camera is m_menu's
+		uint32_t m_menu_frames = 0;
 
 		// Snapshot of the scene taken at capture time; the game mutates it during the call.
 		game::ign_scene m_scene{};

@@ -69,8 +69,8 @@ namespace comp::game
 	//           0x00409D1E              (menu)   -> returns 0x00409D23
 	//   other : 0x00409DF7, 0x0043D957, 0x0043EA1E, 0x0043FE6E
 	//
-	// 0x00409DF7 sits in a function that never calls RenderScene, so it is a genuine 2D
-	// overlay and must keep drawing.
+	// 0x00409DF7 sits in a function that never calls RenderScene: it plays the recording behind
+	// the menu, which is drawn unless menu_scene has rebuilt it.
 	//
 	// Skipping the world calls stops those triangles being emitted at all, which is the only
 	// reliable place to separate world from HUD: nGlide buffers Glide calls and flushes them at
@@ -83,6 +83,55 @@ namespace comp::game
 	constexpr uint32_t RET_WorldDisplayList_A = 0x00437019u;   // race viewport 1
 	constexpr uint32_t RET_WorldDisplayList_B = 0x0043729Du;   // race viewport 2
 	constexpr uint32_t RET_WorldDisplayList_C = 0x00409D23u;   // menu / attract scene
+
+	// The race behind the menu: 0x00409D30 hands over one frame of a recording of projected
+	// triangles. See menu_race.hpp.
+	constexpr uint32_t RET_MenuRecording = 0x00409DFCu;
+
+	// DrawHud(player, ?) -- the race HUD of one player: lap times, position, progress strip and
+	// speedometer. Every part is a sprite placed from an edge of that player's viewport, except the
+	// needle and the speed bar, which go through RunDisplayList.
+	constexpr uint32_t ADDR_DrawHud = 0x0043E050u;
+
+	// DrawMessages() -- the last thing DrawHud calls: announcements, centred letter by letter.
+	constexpr uint32_t ADDR_DrawMessages = 0x004404A0u;
+
+	// DrawSprite(sprite, pos, transform) -- copies one sprite into the locked 640x400 frame buffer.
+	// All of the game's text goes through it too, a letter at a time.
+	constexpr uint32_t ADDR_DrawSprite = 0x00455580u;
+
+	// What DrawSprite last drew, in 24.8 pixels: the point of the sprite that `pos` names, relative
+	// to its top left corner, and its rectangle in the texture page.
+	struct drawn_sprite { int32_t anchor_x, anchor_y, u0, v0, u1, v1; };
+	constexpr uint32_t ADDR_g_drawnSprite = 0x004F6618u;
+
+	inline const drawn_sprite* get_drawn_sprite() {
+		return reinterpret_cast<const drawn_sprite*>(rebase(ADDR_g_drawnSprite));
+	}
+
+	// The game's own lock of Glide's frame buffer: 640x400 pixels of RGB565, of which only what differs
+	// from FRAME_BUFFER_EMPTY ends up on screen.
+	constexpr uint32_t ADDR_LockFrameBuffer = 0x00445B00u;
+	constexpr uint32_t ADDR_UnlockFrameBuffer = 0x004067B0u;
+	constexpr uint32_t ADDR_g_frameBuffer = 0x00496968u;
+	constexpr uint32_t ADDR_g_frameBufferPitch = 0x00496A28u;    // in pixels
+	constexpr uint16_t FRAME_BUFFER_EMPTY = 0x506Cu;
+
+	struct frame_buffer_lock
+	{
+		uint16_t* pixels;
+		int32_t pitch;
+
+		frame_buffer_lock()
+		{
+			reinterpret_cast<void(__cdecl*)()>(rebase(ADDR_LockFrameBuffer))();
+			pixels = *reinterpret_cast<uint16_t**>(rebase(ADDR_g_frameBuffer));
+			pitch = *reinterpret_cast<int32_t*>(rebase(ADDR_g_frameBufferPitch));
+		}
+		~frame_buffer_lock() { reinterpret_cast<void(__cdecl*)()>(rebase(ADDR_UnlockFrameBuffer))(); }
+		frame_buffer_lock(const frame_buffer_lock&) = delete;
+		frame_buffer_lock& operator=(const frame_buffer_lock&) = delete;
+	};
 
 	// The per-pass visibility filter. Objects carry a tag at +0x24; a pass includes an object
 	// when the tag is 0 or equals this value.

@@ -2,6 +2,7 @@
 
 #include "ignition_inject.hpp"
 #include "screen_fit.hpp"
+#include "comp/game/menu_race.hpp"
 #include "shared/common/config.hpp"
 
 #include <filesystem>
@@ -42,6 +43,13 @@ namespace comp
 			if (is_world && ignition_inject::suppress_world_raster()) {
 				++ignition_inject::s_world_lists_dropped;
 				return;
+			}
+
+			if (ret == game::rebase(game::RET_MenuRecording) && ignition_inject::suppress_world_raster()) {
+				if (const auto self = ignition_inject::get(); self && self->show_menu_scene()) {
+					++ignition_inject::s_world_lists_dropped;
+					return;
+				}
 			}
 
 			o_run_display_list(ctx);
@@ -863,7 +871,7 @@ namespace comp
 
 		for (const auto& inst : m_queue)
 		{
-			if (inst.dynamic || !inst.geometry) {
+			if (inst.dynamic || inst.loose || !inst.geometry) {
 				continue;    // a car cannot be the road another car rests on
 			}
 
@@ -1181,10 +1189,10 @@ namespace comp
 		return m;
 	}
 
-	bool ignition_inject::build_view(D3DMATRIX& out) const
+	void ignition_inject::build_view(const game::ign_scene& scene, D3DMATRIX& out)
 	{
 		float r[3][3];
-		camera_rotation(m_scene.pitch_deg, m_scene.yaw_deg, m_scene.roll_deg, r);
+		camera_rotation(scene.pitch_deg, scene.yaw_deg, scene.roll_deg, r);
 
 		// The game scales rows 0 and 1 by NEGATIVE focal lengths (0x0044D640: `(float)-focalX`
 		// and `(float)-focalY`), and its screen Y grows downward. Folding both facts in:
@@ -1214,11 +1222,11 @@ namespace comp
 		// of error without this, 0.13 with it. The error is a scale about the screen centre of
 		// (view_z + near_clamp)/view_z, so it grows the closer an object is -- which is why the
 		// car showed it and distant scenery did not.
-		const float eye_back = static_cast<float>(m_scene.near_clamp > 0 ? m_scene.near_clamp : 0);
+		const float eye_back = static_cast<float>(scene.near_clamp > 0 ? scene.near_clamp : 0);
 		const float cam[3] = {
-			static_cast<float>(m_scene.cam_x) - eye_back * r[2][0],
-			static_cast<float>(m_scene.cam_y) - eye_back * r[2][1],
-			static_cast<float>(m_scene.cam_z) - eye_back * r[2][2],
+			static_cast<float>(scene.cam_x) - eye_back * r[2][0],
+			static_cast<float>(scene.cam_y) - eye_back * r[2][1],
+			static_cast<float>(scene.cam_z) - eye_back * r[2][2],
 		};
 
 		// viewPos = R * (worldPos - cam); in row-vector form that is the transpose of R.
@@ -1229,8 +1237,6 @@ namespace comp
 		out._42 = -(cam[0] * r[1][0] + cam[1] * r[1][1] + cam[2] * r[1][2]);
 		out._43 = -(cam[0] * r[2][0] + cam[1] * r[2][1] + cam[2] * r[2][2]);
 		out._44 = 1.0f;
-
-		return true;
 	}
 
 	bool ignition_inject::build_projection(IDirect3DDevice9* dev, D3DMATRIX& out) const
@@ -1315,6 +1321,11 @@ namespace comp
 			return;
 		}
 
+		if (m_menu_shown) {
+			capture_menu_car(dev, *scene, objects);
+			return;
+		}
+
 		const bool first_of_frame = (m_viewport_index++ == 0);
 
 		if (first_of_frame)
@@ -1392,6 +1403,302 @@ namespace comp
 			if (geo && geo->triangle_count) {
 				m_queue.push_back({ geo, world, obj->tex_page, !game::object_is_unrotated(obj) });
 			}
+		}
+	}
+
+	bool ignition_inject::show_menu_scene()
+	{
+		const auto dev = shared::globals::d3d_device;
+		if (!dev || !menu_scene::available([this](const int32_t id, const uint8_t* pixels, const uint8_t* rgb)
+			{
+				auto& page = m_texture_pages[id];
+				page.pixels.assign(pixels, pixels + game::TEXTURE_PIXELS);
+				for (int i = 0; i < 256; ++i) {
+					page.palette[i] = (i ? 0xFF000000u : 0u) | (rgb[i * 3] << 16) | (rgb[i * 3 + 1] << 8) | rgb[i * 3 + 2];
+				}
+			}))
+		{
+			return false;
+		}
+
+		m_queue.clear();
+		m_sprites.clear();
+		m_queued_objects.clear();
+		menu_scene::build(m_menu);
+
+		m_scene = {};
+		m_scene.cam_x = m_menu.eye[0];
+		m_scene.cam_y = m_menu.eye[1];
+		m_scene.cam_z = m_menu.eye[2];
+		m_scene.zoom = 1.0;
+		m_scene.object_count = static_cast<int32_t>(m_menu.instances.size());
+		m_scene.focal_x = game::menu_race::FOCAL_X;
+		m_scene.focal_y = game::menu_race::FOCAL_Y;
+		m_scene.center_x = game::menu_race::CENTER_X;
+		m_scene.center_y = game::menu_race::CENTER_Y;
+		m_scene.near_clamp = MENU_NEAR;
+		m_list_offset[0] = m_list_offset[1] = 0;
+
+		for (const auto& i : m_menu.instances)
+		{
+			const auto geo = geometry_for(dev, i.mesh);
+			if (geo && geo->triangle_count) {
+				m_queue.push_back({ geo, i.world, 0, i.type == menu_scene::kind::car,
+				                    i.type == menu_scene::kind::loose, i.tex_base });
+			}
+		}
+
+		for (const auto& s : m_menu.sprites)
+		{
+			sprite_instance sp{};
+			sp.x = s.pos[0]; sp.y = s.pos[1]; sp.z = s.pos[2];
+			sp.u0 = s.u0; sp.v0 = s.v0; sp.u1 = s.u1; sp.v1 = s.v1;
+			sp.tex_id = s.tex_id;
+			sp.material = game::sprite_material_for(static_cast<uint32_t>(s.opcode), s.opacity);
+			sp.half_w = s.half_w;
+			sp.half_h = s.half_h;
+			m_sprites.push_back(sp);
+		}
+
+		m_menu_shown = true;
+		m_scene_valid = true;
+		++m_menu_frames;
+		return true;
+	}
+
+	// The car selection shows each car on a round button of the 2D layer, which is drawn before the car
+	// but reaches the screen after everything traced. So the button's face is cut out of that layer,
+	// leaving its rim, and handed over to be put into the scene.
+	bool ignition_inject::take_menu_button(const int32_t px, const int32_t py, menu_button& out)
+	{
+		constexpr int32_t W = static_cast<int32_t>(game::screen::WIDTH), H = static_cast<int32_t>(game::screen::HEIGHT);
+		constexpr int32_t REACH = 48;            // the largest is 40 pixels from its middle to its edge
+		constexpr int32_t SMALLEST = 300;        // pixels; less is lettering
+		if (px < 0 || py < 0 || px >= W || py >= H) {
+			return false;
+		}
+
+		const game::frame_buffer_lock lock;
+		if (!lock.pixels) {
+			return false;
+		}
+		const auto at = [&](const int32_t x, const int32_t y) -> uint16_t& { return lock.pixels[y * lock.pitch + x]; };
+		const uint16_t seed = at(px, py);
+		if (seed == game::FRAME_BUFFER_EMPTY) {
+			return false;
+		}
+
+		// The face is shaded a little, the rim around it is black and white.
+		const auto alike = [seed](const uint16_t c) {
+			return c != game::FRAME_BUFFER_EMPTY && abs((c >> 11) - (seed >> 11)) <= 6
+				&& abs(((c >> 5) & 63) - ((seed >> 5) & 63)) <= 12 && abs((c & 31) - (seed & 31)) <= 6;
+		};
+
+		static std::vector<std::pair<int16_t, int16_t>> face;
+		static std::vector<uint8_t> seen;
+		face.clear();
+		seen.assign(static_cast<size_t>(W) * H, 0);
+		face.push_back({ static_cast<int16_t>(px), static_cast<int16_t>(py) });
+		seen[py * W + px] = 1;
+		int32_t x0 = px, x1 = px, y0 = py, y1 = py;
+		uint32_t r = 0, g = 0, b = 0;
+		for (size_t i = 0; i < face.size(); ++i)
+		{
+			const auto [x, y] = face[i];
+			const uint16_t c = at(x, y);
+			r += c >> 11; g += (c >> 5) & 63; b += c & 31;
+			x0 = std::min<int32_t>(x0, x); x1 = std::max<int32_t>(x1, x);
+			y0 = std::min<int32_t>(y0, y); y1 = std::max<int32_t>(y1, y);
+			for (const auto& [dx, dy] : { std::pair{ 1, 0 }, std::pair{ -1, 0 }, std::pair{ 0, 1 }, std::pair{ 0, -1 } })
+			{
+				const int32_t nx = x + dx, ny = y + dy;
+				if (nx < 0 || ny < 0 || nx >= W || ny >= H || abs(nx - px) > REACH || abs(ny - py) > REACH
+					|| seen[ny * W + nx] || !alike(at(nx, ny))) {
+					continue;
+				}
+				seen[ny * W + nx] = 1;
+				face.push_back({ static_cast<int16_t>(nx), static_cast<int16_t>(ny) });
+			}
+		}
+
+		const auto count = static_cast<uint32_t>(face.size());
+		if (count < SMALLEST) {
+			return false;
+		}
+		for (const auto& [x, y] : face) {
+			at(x, y) = game::FRAME_BUFFER_EMPTY;
+		}
+
+		out.x = (x0 + x1 + 1) * 0.5f;
+		out.y = (y0 + y1 + 1) * 0.5f;
+		out.half_w = (x1 - x0 + 1) * 0.5f + 1.5f;    // under the rim
+		out.half_h = (y1 - y0 + 1) * 0.5f + 1.5f;
+		out.colour = ((r * 255 / 31 / count) << 16) | ((g * 255 / 63 / count) << 8) | (b * 255 / 31 / count);
+		return true;
+	}
+
+	// Opens the 2D layer where a car goes over it: the long ones reach past the rim of their button.
+	void ignition_inject::clear_behind(const mesh_geometry& geo, const D3DMATRIX& to_view, const float focal_x,
+	                                   const float focal_y, const float center_x, const float center_y)
+	{
+		constexpr float W = game::screen::WIDTH, H = game::screen::HEIGHT;
+		const game::frame_buffer_lock lock;
+		if (!lock.pixels) {
+			return;
+		}
+
+		for (uint32_t t = 0; t < geo.triangle_count; ++t)
+		{
+			float x[3], y[3];
+			bool in_front = true;
+			for (int k = 0; k < 3; ++k)
+			{
+				const D3DXVECTOR3 p(&geo.positions[(t * 3 + k) * 3]);
+				D3DXVECTOR3 v;
+				D3DXVec3TransformCoord(&v, &p, reinterpret_cast<const D3DXMATRIX*>(&to_view));
+				in_front = in_front && v.z > 1.0f;
+				x[k] = center_x + v.x / v.z * focal_x;
+				y[k] = center_y - v.y / v.z * focal_y;
+			}
+			const float area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+			if (!in_front || fabsf(area) < 1e-3f) {
+				continue;
+			}
+
+			// Pixels whose middle the triangle covers.
+			const int32_t top = static_cast<int32_t>(std::max(0.0f, std::min({ y[0], y[1], y[2] })));
+			const int32_t bottom = static_cast<int32_t>(std::min(H - 1.0f, std::max({ y[0], y[1], y[2] })));
+			const int32_t left = static_cast<int32_t>(std::max(0.0f, std::min({ x[0], x[1], x[2] })));
+			const int32_t right = static_cast<int32_t>(std::min(W - 1.0f, std::max({ x[0], x[1], x[2] })));
+			for (int32_t py = top; py <= bottom; ++py) {
+				for (int32_t px = left; px <= right; ++px)
+				{
+					const float cx = px + 0.5f, cy = py + 0.5f;
+					bool inside = true;
+					for (int k = 0; k < 3 && inside; ++k) {
+						const int n = (k + 1) % 3;
+						const float side = (x[n] - x[k]) * (cy - y[k]) - (y[n] - y[k]) * (cx - x[k]);
+						inside = area > 0.0f ? side >= 0.0f : side <= 0.0f;
+					}
+					if (inside) {
+						lock.pixels[py * lock.pitch + px] = game::FRAME_BUFFER_EMPTY;
+					}
+				}
+			}
+		}
+	}
+
+	// A flat disc in the game's own mesh format, facing the viewer.
+	game::ign_mesh* ignition_inject::menu_disc()
+	{
+		static std::vector<int32_t> words;
+		if (words.empty())
+		{
+			constexpr int32_t N = 64;
+			words = { N + 1, N, 0, 0, 0 };
+			for (int32_t i = 0; i < N; ++i) {
+				const double a = 6.283185307179586 * i / N;
+				words.insert(words.end(), { static_cast<int32_t>(lround(DISC_RADIUS * cos(a))),
+				                            static_cast<int32_t>(lround(DISC_RADIUS * sin(a))), 0 });
+			}
+			for (int32_t i = 0; i < N; ++i) {
+				words.insert(words.end(), { 0x0F, 0, 1 + i, 1 + (i + 1) % N, 1 });
+			}
+			words.push_back(0);
+		}
+		return reinterpret_cast<game::ign_mesh*>(words.data());
+	}
+
+	void ignition_inject::capture_menu_car(IDirect3DDevice9* dev, const game::ign_scene& scene,
+	                                       game::ign_object** objects)
+	{
+		D3DMATRIX from{};
+		build_view(scene, from);
+
+		const auto offset = game::get_list_offset();
+		const double zoom = (scene.zoom != 0.0) ? fabs(scene.zoom) : 1.0;
+		const float focal_x = static_cast<float>(scene.focal_x * zoom);
+		const float focal_y = static_cast<float>(scene.focal_y);
+		if (focal_x <= 0.0f || focal_y <= 0.0f) {
+			return;
+		}
+
+		D3DMATRIX back{};    // the scene camera's view, inverted
+		if (!D3DXMatrixInverse(reinterpret_cast<D3DXMATRIX*>(&back), nullptr, reinterpret_cast<const D3DXMATRIX*>(&m_menu.view))) {
+			return;
+		}
+
+		for (int32_t i = 0; i < scene.object_count; ++i)
+		{
+			const auto obj = objects[i];
+			if (!obj || !obj->mesh || obj->mesh->vertex_count <= 0 || obj->mesh->vertex_count > MAX_SANE_VERTICES
+				|| obj->mesh->face_count <= 0 || obj->mesh->face_count > MAX_SANE_FACES) {
+				continue;
+			}
+			const auto geo = geometry_for(dev, obj->mesh);
+			if (!geo || !geo->triangle_count) {
+				continue;
+			}
+
+			// Where the car's own camera has it, and the direction in which the scene's camera looks at
+			// that same pixel.
+			const D3DMATRIX world = build_world(obj);
+			const D3DXVECTOR3 at(world._41, world._42, world._43);
+			D3DXVECTOR3 seen;
+			D3DXVec3TransformCoord(&seen, &at, reinterpret_cast<const D3DXMATRIX*>(&from));
+			if (seen.z <= 1.0f) {
+				continue;
+			}
+			const float px = scene.center_x + offset[0] + seen.x / seen.z * focal_x;
+			const float py = scene.center_y + offset[1] - seen.y / seen.z * focal_y;
+			D3DXVECTOR3 dir((px - game::menu_race::CENTER_X) / game::menu_race::FOCAL_X,
+				-(py - game::menu_race::CENTER_Y) / game::menu_race::FOCAL_Y, 1.0f);
+
+			// Turned along with the line of sight, so the same side of it faces the viewer.
+			D3DXVECTOR3 a, b, axis;
+			D3DXVec3Normalize(&a, &seen);
+			D3DXVec3Normalize(&b, &dir);
+			D3DXVec3Cross(&axis, &a, &b);
+			D3DXMATRIX turn, move, scaled;
+			const float sine = D3DXVec3Length(&axis);
+			if (sine > 1e-5f) D3DXMatrixRotationAxis(&turn, &axis, atan2f(sine, D3DXVec3Dot(&a, &b)));
+			else D3DXMatrixIdentity(&turn);
+
+			// The game shows these cars against nothing, so nothing of the scene may come between: they
+			// are shrunk into the space right in front of the camera.
+			const float scale = MENU_CAR_DEPTH * focal_x / (seen.z * game::menu_race::FOCAL_X);
+			const D3DXVECTOR3 to = dir * MENU_CAR_DEPTH;
+			D3DXMatrixTranslation(&move, -seen.x, -seen.y, -seen.z);
+			D3DXMatrixScaling(&scaled, scale, scale, scale);
+
+			D3DXMATRIX m = *reinterpret_cast<const D3DXMATRIX*>(&world) * *reinterpret_cast<const D3DXMATRIX*>(&from)
+				* move * turn * scaled;
+			m._41 += to.x; m._42 += to.y; m._43 += to.z;
+			m = m * *reinterpret_cast<const D3DXMATRIX*>(&back);
+
+			m_queue.push_back({ geo, m, obj->tex_page, false, true });
+			const D3DXMATRIX in_view = *reinterpret_cast<const D3DXMATRIX*>(&world) * *reinterpret_cast<const D3DXMATRIX*>(&from);
+
+			// Behind the car goes the button it stands on.
+			menu_button button{};
+			if (take_menu_button(static_cast<int32_t>(px), static_cast<int32_t>(py), button))
+			{
+				const auto disc = geometry_for(dev, menu_disc());
+				const float depth = MENU_CAR_DEPTH + MENU_DISC_BEHIND;
+				D3DXMATRIX d;
+				D3DXMatrixScaling(&d, button.half_w / game::menu_race::FOCAL_X * depth / DISC_RADIUS,
+					button.half_h / game::menu_race::FOCAL_Y * depth / DISC_RADIUS, 1.0f);
+				d._41 = (button.x - game::menu_race::CENTER_X) / game::menu_race::FOCAL_X * depth;
+				d._42 = -(button.y - game::menu_race::CENTER_Y) / game::menu_race::FOCAL_Y * depth;
+				d._43 = depth;
+				d = d * *reinterpret_cast<const D3DXMATRIX*>(&back);
+				if (disc) {
+					m_queue.push_back({ disc, d, 0, false, true, 0, static_cast<int32_t>(button.colour) });
+				}
+			}
+
+			clear_behind(*geo, in_view, focal_x, focal_y, static_cast<float>(scene.center_x + offset[0]),
+				static_cast<float>(scene.center_y + offset[1]));
 		}
 	}
 
@@ -1495,6 +1802,7 @@ namespace comp
 		}
 
 		m_scene_valid = false;
+		m_menu_shown = false;
 		m_queue.clear();
 		m_sprites.clear();
 
@@ -1616,8 +1924,8 @@ namespace comp
 
 			const float half_u = fabsf(sp.u1 - sp.u0) * 0.5f;
 			const float half_v = fabsf(sp.v1 - sp.v0) * 0.5f;
-			const float hw = half_u * static_cast<float>(sp.scale_x) / (256.0f * focal_x);
-			const float hh = half_v * static_cast<float>(sp.scale_y) / (256.0f * focal_y);
+			const float hw = sp.half_w > 0.0f ? sp.half_w : half_u * static_cast<float>(sp.scale_x) / (256.0f * focal_x);
+			const float hh = sp.half_h > 0.0f ? sp.half_h : half_v * static_cast<float>(sp.scale_y) / (256.0f * focal_y);
 
 			ffp_vertex corner[4]{};
 			const float sx[4] = { -hw,  hw,  hw, -hw };
@@ -1721,9 +2029,11 @@ namespace comp
 	void ignition_inject::submit(IDirect3DDevice9* dev)
 	{
 		D3DMATRIX view{}, projection{};
-		if (!build_view(view) || !build_projection(dev, projection)) {
+		if (!build_projection(dev, projection)) {
 			return;
 		}
+		if (m_menu_shown) view = m_menu.view;
+		else build_view(m_scene, view);
 
 		screen_fit::s_submitting = true;
 
@@ -1830,7 +2140,8 @@ namespace comp
 				if (part.textured)
 				{
 					game::tex_resolve why{};
-					const int32_t tex_id = game::resolve_texture_id(part.tex_sel, inst.tex_page, why);
+					const int32_t tex_id = inst.tex_base ? inst.tex_base + (part.tex_sel >> 16)
+						: game::resolve_texture_id(part.tex_sel, inst.tex_page, why);
 					if (why == game::tex_resolve::index_out_of_range) ++m_tex_index_oob;
 					else if (why == game::tex_resolve::table_entry_unset) ++m_tex_entry_unset;
 
@@ -1840,7 +2151,7 @@ namespace comp
 					dev->SetTexture(0, m_white_texture);
 				}
 
-				apply_material(dev, part.material, part.colour);
+				apply_material(dev, part.material, inst.colour < 0 ? part.colour : static_cast<uint32_t>(inst.colour));
 
 				const HRESULT hr = dev->DrawPrimitive(D3DPT_TRIANGLELIST,
 					part.first_triangle * 3, part.triangle_count);

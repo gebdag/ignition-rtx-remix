@@ -637,9 +637,9 @@ namespace comp
 			return D3D_OK;
 		}
 
-		const auto hr = m_pIDirect3DDevice9->DrawPrimitiveUP(PrimitiveType, PrimitiveCount,
-			screen_fit::remap_draw(m_pIDirect3DDevice9, PrimitiveType, PrimitiveCount, pVertexStreamZeroData, VertexStreamZeroStride),
-			VertexStreamZeroStride);
+		const void* vertices = screen_fit::remap_draw(m_pIDirect3DDevice9, PrimitiveType, PrimitiveCount,
+			pVertexStreamZeroData, VertexStreamZeroStride);
+		const auto hr = m_pIDirect3DDevice9->DrawPrimitiveUP(PrimitiveType, PrimitiveCount, vertices, VertexStreamZeroStride);
 		return hr;
 	}
 

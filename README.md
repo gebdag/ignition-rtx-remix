@@ -20,7 +20,9 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 - Wheels lifted out of the road surface, which the original depth-bucket renderer hid
 - Render rate unlocked from the 36 Hz logic tick (game speed unchanged)
 - HUD and menus kept, world raster suppressed
-- Correct aspect ratio on any screen: the 3D view widens, the HUD and menus stay 4:3
+- Correct aspect ratio on any screen: the 3D view widens, the menus stay 4:3
+- Race HUD in the corners of a wide screen (`HudCorners=0` keeps it inside the 4:3 image)
+- Path traced menu: the race playing behind it, originally a 17 fps recording of flat triangles, is rebuilt in 3D and moves at the full frame rate, and the car selection is traced too (`MenuScene=0` plays the recording)
 - F4 debug overlay (ImGui)
 
 ## Requirements

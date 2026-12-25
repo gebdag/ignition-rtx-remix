@@ -1,5 +1,6 @@
 #pragma once
 
+#include "comp/game/hud_layout.hpp"
 #include "comp/game/screen_map.hpp"
 
 // Puts the game's 2D where we want it, whatever nGlide's own "Aspect ratio" option says.
@@ -16,6 +17,9 @@ namespace comp::screen_fit
 
 	bool enabled();
 
+	// Whether the race HUD's parts go to the corners of a wide screen instead of the 4:3 image's.
+	bool corner_hud();
+
 	// True while our own geometry is being submitted, whose state changes are not nGlide's.
 	inline bool s_submitting = false;
 
@@ -27,7 +31,8 @@ namespace comp::screen_fit
 	void on_set_vertex_declaration(IDirect3DVertexDeclaration9* decl);
 
 	// Returns the vertices to draw: either `vertices` or a corrected copy valid until the next call.
-	const void* remap_draw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, UINT count,
+	// Moving the HUD's parts apart changes the primitive as well.
+	const void* remap_draw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE& type, UINT& count,
 	                       const void* vertices, UINT stride);
 
 	// Returns the rectangle to set: either `rect` or `storage`.

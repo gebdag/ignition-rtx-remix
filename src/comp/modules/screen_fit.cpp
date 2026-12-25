@@ -1,8 +1,12 @@
 #include "std_include.hpp"
 
 #include "screen_fit.hpp"
+#include "ignition_inject.hpp"
 #include "shared/common/config.hpp"
 
+#include <array>
+#include <bit>
+#include <utility>
 #include <vector>
 
 namespace comp::screen_fit
@@ -29,7 +33,21 @@ namespace comp::screen_fit
 		UINT s_back_w = 0, s_back_h = 0;
 
 		int s_position_offset = -1;     // of the pre-transformed position, -1 when there is none
+		std::vector<UINT> s_texcoord_offsets;   // of its two-component texture coordinates
 		std::vector<uint8_t> s_vertices;
+
+		namespace hud = game::hud;
+
+		using draw_hud_t = int(__cdecl*)(int, uint32_t);
+		using draw_messages_t = void(__cdecl*)();
+		using draw_sprite_t = int(__cdecl*)(void*, const int32_t*, const float*);
+		draw_hud_t o_draw_hud = nullptr;
+		draw_messages_t o_draw_messages = nullptr;
+		draw_sprite_t o_draw_sprite = nullptr;
+
+		bool s_in_hud = false;
+		hud::layout s_hud;              // of the frame being drawn
+		std::vector<hud::piece> s_pieces;
 
 		bool s_world_this_frame = false;
 		IDirect3DSurface9* s_target = nullptr;      // identity only, never dereferenced
@@ -148,6 +166,51 @@ namespace comp::screen_fit
 			dev->SetScissorRect(&s_scissor);
 		}
 
+		int __cdecl hk_draw_hud(const int player, const uint32_t arg)
+		{
+			s_in_hud = true;
+			const int result = o_draw_hud(player, arg);
+			s_in_hud = false;
+			return result;
+		}
+
+		// Announcements are centred lines of single letters, which must stay together.
+		void __cdecl hk_draw_messages()
+		{
+			const bool was = std::exchange(s_in_hud, false);
+			o_draw_messages();
+			s_in_hud = was;
+		}
+
+		int __cdecl hk_draw_sprite(void* sprite, const int32_t* pos, const float* transform)
+		{
+			const int result = o_draw_sprite(sprite, pos, transform);
+			if (!pos) {
+				return result;
+			}
+
+			const auto s = game::get_drawn_sprite();
+			const int32_t x = (pos[0] - s->anchor_x) >> 8, y = (pos[1] - s->anchor_y) >> 8;
+			const int32_t w = (s->u1 >> 8) - (s->u0 >> 8), h = (s->v1 >> 8) - (s->v0 >> 8);
+			if (s_in_hud && corner_hud()) {
+				s_hud.add({ static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + w), static_cast<float>(y + h) });
+			}
+			else if (const auto inject = ignition_inject::get(); inject && inject->menu_scene_shown())
+			{
+				// Four small sprites round off the corners of the menu's 4:3 picture. The rebuilt scene
+				// fills the whole screen, where they would float in the middle of it.
+				constexpr int32_t RIGHT = static_cast<int32_t>(game::screen::WIDTH), BOTTOM = static_cast<int32_t>(game::screen::HEIGHT);
+				if (w == h && w < 32 && (x == 0 || x + w == RIGHT) && (y == 0 || y + h == BOTTOM))
+				{
+					const game::frame_buffer_lock lock;
+					for (int32_t row = y; lock.pixels && row < y + h; ++row) {
+						std::fill_n(lock.pixels + row * lock.pitch + x, w, game::FRAME_BUFFER_EMPTY);
+					}
+				}
+			}
+			return result;
+		}
+
 		UINT vertex_count(const D3DPRIMITIVETYPE type, const UINT primitives)
 		{
 			switch (type) {
@@ -160,6 +223,140 @@ namespace comp::screen_fit
 			default:                  return 0;
 			}
 		}
+
+		float* position(uint8_t* vertex) {
+			return reinterpret_cast<float*>(vertex + s_position_offset);
+		}
+
+		// The vertices of one triangle of a primitive.
+		std::array<UINT, 3> triangle(const D3DPRIMITIVETYPE type, const UINT i)
+		{
+			switch (type) {
+			case D3DPT_TRIANGLESTRIP: return i & 1 ? std::array<UINT, 3>{ i + 1, i, i + 2 }
+			                                       : std::array<UINT, 3>{ i, i + 1, i + 2 };
+			case D3DPT_TRIANGLEFAN:   return { 0, i + 1, i + 2 };
+			default:                  return { i * 3, i * 3 + 1, i * 3 + 2 };
+			}
+		}
+
+		// Two triangles that make an upright rectangle: which vertex is in which corner, as
+		// top left, top right, bottom left, bottom right.
+		bool upright_rectangle(const std::array<UINT, 3>& a, const std::array<UINT, 3>& b,
+		                       uint8_t* vertices, const UINT stride, std::array<const uint8_t*, 4>& corners)
+		{
+			constexpr float same = 0.01f;
+			float x0 = FLT_MAX, y0 = FLT_MAX, x1 = -FLT_MAX, y1 = -FLT_MAX;
+			std::array<uint8_t*, 6> v{};
+			for (size_t i = 0; i < 6; ++i)
+			{
+				v[i] = vertices + static_cast<size_t>(i < 3 ? a[i] : b[i - 3]) * stride;
+				const float* p = position(v[i]);
+				x0 = (std::min)(x0, p[0]); x1 = (std::max)(x1, p[0]);
+				y0 = (std::min)(y0, p[1]); y1 = (std::max)(y1, p[1]);
+			}
+
+			int in_first = 0, in_second = 0;
+			corners = {};
+			for (size_t i = 0; i < 6; ++i)
+			{
+				const float* p = position(v[i]);
+				const bool left = p[0] - x0 < same, right = x1 - p[0] < same;
+				const bool top = p[1] - y0 < same, bottom = y1 - p[1] < same;
+				if (left == right || top == bottom) {
+					return false;
+				}
+				const int corner = (right ? 1 : 0) + (bottom ? 2 : 0);
+				corners[corner] = v[i];
+				(i < 3 ? in_first : in_second) |= 1 << corner;
+			}
+			return (in_first | in_second) == 0xF && std::popcount(static_cast<unsigned>(in_first)) == 3
+				&& std::popcount(static_cast<unsigned>(in_second)) == 3;
+		}
+
+		// Rebuilds a draw as a triangle list with the HUD's parts moved out to the screen's edges.
+		// `vertices` are already in our own mapping.
+		void spread_hud(D3DPRIMITIVETYPE& type, UINT& count, const UINT stride)
+		{
+			const auto ours = screen::fit(static_cast<float>(s_back_w), static_cast<float>(s_back_h));
+			const float margin = ours.origin_x;
+			std::vector<uint8_t> source = std::move(s_vertices);
+			s_vertices.clear();
+
+			const auto game_x = [&](const float x) { return (x + 0.5f - ours.origin_x) / ours.scale_x; };
+			const auto game_y = [&](const float y) { return (y + 0.5f - ours.origin_y) / ours.scale_y; };
+
+			const auto emit = [&](const uint8_t* vertex) -> uint8_t* {
+				s_vertices.insert(s_vertices.end(), vertex, vertex + stride);
+				return s_vertices.data() + s_vertices.size() - stride;
+			};
+
+			for (UINT i = 0; i < count; ++i)
+			{
+				const auto a = triangle(type, i);
+
+				std::array<const uint8_t*, 4> corner{};
+				if (i + 1 < count && upright_rectangle(a, triangle(type, i + 1), source.data(), stride, corner))
+				{
+					const auto* tl = reinterpret_cast<const float*>(corner[0] + s_position_offset);
+					const auto* br = reinterpret_cast<const float*>(corner[3] + s_position_offset);
+					const hud::rect whole{ game_x(tl[0]), game_y(tl[1]), game_x(br[0]), game_y(br[1]) };
+
+					// Anything this narrow is a shape of its own rather than the frame buffer.
+					constexpr float narrow = 64.0f;
+					if (whole.x1 - whole.x0 >= narrow)
+					{
+						s_hud.split(whole, s_pieces);
+						for (const auto& piece : s_pieces)
+						{
+							const float s[2] = { (piece.area.x0 - whole.x0) / (whole.x1 - whole.x0),
+							                     (piece.area.x1 - whole.x0) / (whole.x1 - whole.x0) };
+							const float t[2] = { (piece.area.y0 - whole.y0) / (whole.y1 - whole.y0),
+							                     (piece.area.y1 - whole.y0) / (whole.y1 - whole.y0) };
+
+							for (const int c : { 0, 1, 2, 1, 3, 2 })
+							{
+								auto* v = emit(corner[0]);
+								const float u = s[c & 1], w = t[c >> 1];
+								const auto between = [&](const UINT offset)
+								{
+									const auto value = [&](const int k) { return reinterpret_cast<const float*>(corner[k] + offset); };
+									auto* to = reinterpret_cast<float*>(v + offset);
+									for (int k = 0; k < 2; ++k) {
+										to[k] = value(0)[k] + (value(1)[k] - value(0)[k]) * u + (value(2)[k] - value(0)[k]) * w;
+									}
+								};
+								between(static_cast<UINT>(s_position_offset));
+								for (const UINT offset : s_texcoord_offsets) {
+									between(offset);
+								}
+								position(v)[0] += static_cast<float>(piece.side) * margin;
+							}
+						}
+						++i;
+						continue;
+					}
+				}
+
+				float centre = 0.0f;
+				for (const UINT k : a) {
+					centre += game_x(position(source.data() + static_cast<size_t>(k) * stride)[0]) / 3.0f;
+				}
+				const float shift = static_cast<float>(hud::side_of(centre)) * margin;
+				for (const UINT k : a) {
+					position(emit(source.data() + static_cast<size_t>(k) * stride))[0] += shift;
+				}
+			}
+
+			type = D3DPT_TRIANGLELIST;
+			count = static_cast<UINT>(s_vertices.size() / stride / 3);
+		}
+	}
+
+	bool corner_hud()
+	{
+		static const bool on = enabled()
+			&& shared::common::config::get().get_bool("Ignition", "HudCorners", true);
+		return on;
 	}
 
 	bool enabled()
@@ -182,6 +379,22 @@ namespace comp::screen_fit
 			shared::common::log("IgnAspect", "failed to hook grClipWindow - 2D stays where the Glide wrapper puts it",
 				shared::common::LOG_TYPE::LOG_TYPE_ERROR, true);
 		}
+
+		const auto detour = [](const uint32_t address, void* hook, void** original) {
+			return shared::utils::hook::detour(game::rebase(address), hook, original);
+		};
+		const bool sprites = detour(game::ADDR_DrawSprite, hk_draw_sprite, reinterpret_cast<void**>(&o_draw_sprite));
+
+		if (corner_hud())
+		{
+			if (!sprites
+				|| !detour(game::ADDR_DrawMessages, hk_draw_messages, reinterpret_cast<void**>(&o_draw_messages))
+				|| !detour(game::ADDR_DrawHud, hk_draw_hud, reinterpret_cast<void**>(&o_draw_hud)))
+			{
+				shared::common::log("IgnAspect", "failed to hook the HUD - it stays inside the 4:3 image",
+					shared::common::LOG_TYPE::LOG_TYPE_ERROR, true);
+			}
+		}
 	}
 
 	void on_device_reset()
@@ -196,6 +409,7 @@ namespace comp::screen_fit
 	void on_present()
 	{
 		s_world_this_frame = false;
+		s_hud.clear();
 		s_cleared[0] = s_cleared[1] = nullptr;
 	}
 
@@ -217,6 +431,7 @@ namespace comp::screen_fit
 		}
 
 		s_position_offset = -1;
+		s_texcoord_offsets.clear();
 		D3DVERTEXELEMENT9 elements[MAXD3DDECLLENGTH + 1]{};
 		UINT count = 0;
 		if (!decl || FAILED(decl->GetDeclaration(nullptr, &count)) || count > std::size(elements)
@@ -227,6 +442,10 @@ namespace comp::screen_fit
 		{
 			if (elements[i].Stream == 0 && elements[i].Usage == D3DDECLUSAGE_POSITIONT) {
 				s_position_offset = elements[i].Offset;
+			}
+			if (elements[i].Stream == 0 && elements[i].Usage == D3DDECLUSAGE_TEXCOORD
+				&& elements[i].Type >= D3DDECLTYPE_FLOAT2 && elements[i].Type <= D3DDECLTYPE_FLOAT4) {
+				s_texcoord_offsets.push_back(elements[i].Offset);
 			}
 		}
 	}
@@ -241,7 +460,7 @@ namespace comp::screen_fit
 		return true;
 	}
 
-	const void* remap_draw(IDirect3DDevice9* dev, const D3DPRIMITIVETYPE type, const UINT count,
+	const void* remap_draw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE& type, UINT& count,
 	                       const void* vertices, const UINT stride)
 	{
 		const UINT n = vertex_count(type, count);
@@ -264,6 +483,11 @@ namespace comp::screen_fit
 			auto* xy = reinterpret_cast<float*>(s_vertices.data() + static_cast<size_t>(i) * stride + s_position_offset);
 			xy[0] = m.x(xy[0] + 0.5f) - 0.5f;
 			xy[1] = m.y(xy[1] + 0.5f) - 0.5f;
+		}
+
+		if (!s_hud.empty() && type >= D3DPT_TRIANGLELIST
+			&& screen::fit(static_cast<float>(s_back_w), static_cast<float>(s_back_h)).origin_x >= 1.0f) {
+			spread_hud(type, count, stride);
 		}
 		return s_vertices.data();
 	}
@@ -309,6 +533,12 @@ namespace comp::screen_fit
 
 		s_scissor_is_whole_image = whole_image;
 		storage = apply(correction(), *rect);
+		if (corner_hud() && s_clip[0] <= 0.0f && s_clip[2] >= screen::WIDTH - 1.0f)
+		{
+			// The HUD's own pieces end up beside the 4:3 image.
+			storage.left = 0;
+			storage.right = static_cast<LONG>(s_back_w);
+		}
 		s_scissor = storage;
 		return &storage;
 	}
