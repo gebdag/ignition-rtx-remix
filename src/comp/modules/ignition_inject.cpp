@@ -1,6 +1,7 @@
 #include "std_include.hpp"
 
 #include "ignition_inject.hpp"
+#include "../game/aerial.hpp"
 #include "screen_fit.hpp"
 #include "comp/game/menu_race.hpp"
 #include "shared/common/config.hpp"
@@ -570,6 +571,15 @@ namespace comp
 
 		out.clear();
 		parts.clear();
+
+		if (game::aerial::is(mesh))
+		{
+			const auto solid = game::face_material_for(0x0F);
+			const uint32_t rod = game::aerial::build(mesh, out);
+			parts.push_back({ 0, game::aerial::ROD_COLOUR, false, solid, NO_TILE, 0, rod });
+			parts.push_back({ 0, game::aerial::BALL_COLOUR, false, solid, NO_TILE, rod, static_cast<uint32_t>(out.size() / 3) - rod });
+			return true;
+		}
 
 		// Gathered first, then sorted by selector so that each texture becomes one draw.
 		struct pending_tri
@@ -1219,6 +1229,9 @@ namespace comp
 	void ignition_inject::collect_sprites(const game::ign_object* obj, const D3DMATRIX& world)
 	{
 		const auto mesh = obj->mesh;
+		if (game::aerial::is(mesh)) {
+			return;    // its ball is part of the geometry
+		}
 		const auto verts = game::mesh_vertices(mesh);
 		const int32_t n_verts = mesh->vertex_count;
 
