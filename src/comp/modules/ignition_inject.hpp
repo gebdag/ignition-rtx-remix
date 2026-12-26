@@ -213,6 +213,15 @@ namespace comp
 			float half_w = 0.0f, half_h = 0.0f;
 		};
 
+		// Keeps a car's body from leaning into its wheels.
+		//
+		// The four wheels share one transform, but the body gets its own: HandleCar (0x0043C900)
+		// adds a lean of up to 35 degrees fore and aft and 20 sideways, and lets it trail the
+		// wheels' slope by a quarter of the difference per tick (0x00434490). Both turn about the
+		// same point, so past a few degrees the tyres stand inside the bodywork. The game paints
+		// over that; Remix traces it.
+		void limit_body_lean();
+
 		// Raises cars that Ignition left inside the road, by the measured deficit and no more.
 		//
 		// The game sorts whole triangles into depth buckets and paints them far to near, so a

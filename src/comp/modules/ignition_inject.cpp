@@ -223,6 +223,7 @@ namespace comp
 		bool s_smooth_normals = true;
 		float s_smooth_cos_threshold = 0.5f;   // 60 degrees
 		bool s_ground_lift = true;
+		float s_body_lean_limit = 2.0f * 3.14159265f / 180.0f;
 		bool s_log_animation = false;
 
 		void load_smoothing_settings()
@@ -232,6 +233,7 @@ namespace comp
 			const float deg = cfg.get_float("Ignition", "SmoothAngleDegrees", 60.0f);
 			s_smooth_cos_threshold = cosf(deg * 3.14159265f / 180.0f);
 			s_ground_lift = cfg.get_bool("Ignition", "GroundLift", true);
+			s_body_lean_limit = cfg.get_float("Ignition", "BodyLeanLimit", 2.0f) * 3.14159265f / 180.0f;
 			s_log_animation = cfg.get_bool("Ignition", "LogAnimation", false);
 		}
 	}
@@ -902,6 +904,106 @@ namespace comp
 
 		out_y = best;
 		return found;
+	}
+
+	void ignition_inject::limit_body_lean()
+	{
+		if (s_body_lean_limit <= 0.0f) {
+			return;
+		}
+
+		const auto same_place = [](const D3DMATRIX& a, const D3DMATRIX& b) {
+			return a._41 == b._41 && a._42 == b._42 && a._43 == b._43;
+		};
+		const auto same_rotation = [](const D3DMATRIX& a, const D3DMATRIX& b) {
+			for (int r = 0; r < 3; ++r) {
+				for (int c = 0; c < 3; ++c) {
+					if (a.m[r][c] != b.m[r][c]) {
+						return false;
+					}
+				}
+			}
+			return true;
+		};
+
+		// The game writes the same integers into a car's body and all four wheels, so the parts
+		// of one car are at exactly the same position, and the wheels' rotations are identical.
+		std::vector<uint32_t> movers;
+		for (uint32_t i = 0; i < m_queue.size(); ++i) {
+			if (m_queue[i].dynamic && !m_queue[i].loose) {
+				movers.push_back(i);
+			}
+		}
+
+		std::vector<bool> done(movers.size(), false);
+		std::vector<uint32_t> car;
+		for (size_t a = 0; a < movers.size(); ++a)
+		{
+			if (done[a]) {
+				continue;
+			}
+
+			car.clear();
+			for (size_t b = a; b < movers.size(); ++b) {
+				if (!done[b] && same_place(m_queue[movers[a]].world, m_queue[movers[b]].world)) {
+					done[b] = true;
+					car.push_back(movers[b]);
+				}
+			}
+
+			const D3DMATRIX* wheels = nullptr;
+			for (const uint32_t i : car) {
+				const auto& w = m_queue[i].world;
+				if (std::count_if(car.begin(), car.end(), [&](const uint32_t j) { return same_rotation(w, m_queue[j].world); }) >= 4) {
+					wheels = &w;
+					break;
+				}
+			}
+			if (!wheels) {
+				continue;
+			}
+
+			const D3DMATRIX base = *wheels;
+			for (const uint32_t i : car)
+			{
+				auto& w = m_queue[i].world;
+				if (same_rotation(w, base)) {
+					continue;
+				}
+
+				// The lean alone, in the car's own frame: vertex * lean * base == vertex * w.
+				float lean[3][3];
+				for (int r = 0; r < 3; ++r) {
+					for (int c = 0; c < 3; ++c) {
+						lean[r][c] = w.m[r][0] * base.m[c][0] + w.m[r][1] * base.m[c][1] + w.m[r][2] * base.m[c][2];
+					}
+				}
+
+				// As an axis and an angle. The length of the axis below is twice the sine.
+				float axis[3] = { lean[1][2] - lean[2][1], lean[2][0] - lean[0][2], lean[0][1] - lean[1][0] };
+				const float twice_sine = sqrtf(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+				const float angle = atan2f(twice_sine, lean[0][0] + lean[1][1] + lean[2][2] - 1.0f);
+
+				// Small leans pass almost unchanged, large ones ease towards the limit. With no
+				// usable axis the body is level with the wheels or upside down to them: level it.
+				const float eased = twice_sine > 1e-6f ? s_body_lean_limit * tanhf(angle / s_body_lean_limit) : 0.0f;
+				const float s = sinf(eased), c1 = 1.0f - cosf(eased);
+				for (float& v : axis) {
+					v = twice_sine > 1e-6f ? v / twice_sine : 0.0f;
+				}
+				const auto [x, y, z] = axis;
+				const float turned[3][3] = {
+					{ 1.0f - c1 * (y * y + z * z), c1 * x * y + s * z, c1 * x * z - s * y },
+					{ c1 * x * y - s * z, 1.0f - c1 * (x * x + z * z), c1 * y * z + s * x },
+					{ c1 * x * z + s * y, c1 * y * z - s * x, 1.0f - c1 * (x * x + y * y) },
+				};
+				for (int r = 0; r < 3; ++r) {
+					for (int c = 0; c < 3; ++c) {
+						w.m[r][c] = turned[r][0] * base.m[0][c] + turned[r][1] * base.m[1][c] + turned[r][2] * base.m[2][c];
+					}
+				}
+			}
+		}
 	}
 
 	void ignition_inject::apply_ground_lift()
@@ -2040,6 +2142,8 @@ namespace comp
 		// Here rather than in capture_scene: the game runs several passes per frame and the
 		// queue is only complete once the last one has been merged, so a car's road may still
 		// be missing while the passes are arriving.
+		// The lean first, since it changes how deep the body sits.
+		limit_body_lean();
 		apply_ground_lift();
 
 		// nGlide owns the device for the rest of the frame, so every state this replay
