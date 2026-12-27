@@ -27,6 +27,7 @@ namespace comp::screen_fit
 
 	void on_device_reset();
 	void on_present();
+	void on_end_scene(IDirect3DDevice9* dev);
 	void on_set_render_target(IDirect3DDevice9* dev, IDirect3DSurface9* target);
 	void on_set_vertex_declaration(IDirect3DVertexDeclaration9* decl);
 

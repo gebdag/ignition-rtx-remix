@@ -2,7 +2,10 @@
 
 #include "ignition_inject.hpp"
 #include "../game/aerial.hpp"
+#include "overlay.hpp"
 #include "screen_fit.hpp"
+#include "comp/game/outline.hpp"
+#include "comp/game/silhouette.hpp"
 #include "comp/game/menu_race.hpp"
 #include "shared/common/config.hpp"
 
@@ -1581,29 +1584,23 @@ namespace comp
 		return true;
 	}
 
-	// The car selection shows each car on a round button of the 2D layer, which is drawn before the car
-	// but reaches the screen after everything traced. So the button's face is cut out of that layer,
-	// leaving its rim, and handed over to be put into the scene.
-	bool ignition_inject::take_menu_button(const int32_t px, const int32_t py, menu_button& out)
+	// The car selection shows each car on a round button of the 2D layer. This finds the button around a
+	// pixel: its face, which is shaded a little, and the black and white rim around that.
+	bool ignition_inject::find_menu_button(const game::frame_buffer_lock& lock, const int32_t px, const int32_t py, menu_button& out)
 	{
 		constexpr int32_t W = static_cast<int32_t>(game::screen::WIDTH), H = static_cast<int32_t>(game::screen::HEIGHT);
 		constexpr int32_t REACH = 48;            // the largest is 40 pixels from its middle to its edge
-		constexpr int32_t SMALLEST = 300;        // pixels; less is lettering
+		constexpr uint32_t SMALLEST = 300;       // pixels; less is lettering
+		constexpr int32_t WIDEST_RIM = 6;
 		if (px < 0 || py < 0 || px >= W || py >= H) {
 			return false;
 		}
 
-		const game::frame_buffer_lock lock;
-		if (!lock.pixels) {
-			return false;
-		}
-		const auto at = [&](const int32_t x, const int32_t y) -> uint16_t& { return lock.pixels[y * lock.pitch + x]; };
+		const auto at = [&](const int32_t x, const int32_t y) { return lock.pixels[y * lock.pitch + x]; };
 		const uint16_t seed = at(px, py);
 		if (seed == game::FRAME_BUFFER_EMPTY) {
 			return false;
 		}
-
-		// The face is shaded a little, the rim around it is black and white.
 		const auto alike = [seed](const uint16_t c) {
 			return c != game::FRAME_BUFFER_EMPTY && abs((c >> 11) - (seed >> 11)) <= 6
 				&& abs(((c >> 5) & 63) - ((seed >> 5) & 63)) <= 12 && abs((c & 31) - (seed & 31)) <= 6;
@@ -1616,12 +1613,12 @@ namespace comp
 		face.push_back({ static_cast<int16_t>(px), static_cast<int16_t>(py) });
 		seen[py * W + px] = 1;
 		int32_t x0 = px, x1 = px, y0 = py, y1 = py;
-		uint32_t r = 0, g = 0, b = 0;
+		uint32_t red = 0, green = 0, blue = 0;
 		for (size_t i = 0; i < face.size(); ++i)
 		{
 			const auto [x, y] = face[i];
 			const uint16_t c = at(x, y);
-			r += c >> 11; g += (c >> 5) & 63; b += c & 31;
+			red += c >> 11; green += (c >> 5) & 63; blue += c & 31;
 			x0 = std::min<int32_t>(x0, x); x1 = std::max<int32_t>(x1, x);
 			y0 = std::min<int32_t>(y0, y); y1 = std::max<int32_t>(y1, y);
 			for (const auto& [dx, dy] : { std::pair{ 1, 0 }, std::pair{ -1, 0 }, std::pair{ 0, 1 }, std::pair{ 0, -1 } })
@@ -1635,72 +1632,175 @@ namespace comp
 				face.push_back({ static_cast<int16_t>(nx), static_cast<int16_t>(ny) });
 			}
 		}
-
 		const auto count = static_cast<uint32_t>(face.size());
 		if (count < SMALLEST) {
 			return false;
 		}
-		for (const auto& [x, y] : face) {
-			at(x, y) = game::FRAME_BUFFER_EMPTY;
-		}
+		out.colour = ((red * 255 / 31 / count) << 16) | ((green * 255 / 63 / count) << 8) | (blue * 255 / 31 / count);
 
+		// How far the rim goes on past the face, where it is thinnest.
+		const auto rim = [&](int32_t x, int32_t y, const int32_t dx, const int32_t dy)
+		{
+			int32_t n = 0;
+			for (x += dx, y += dy; n < WIDEST_RIM && x >= 0 && y >= 0 && x < W && y < H
+				&& at(x, y) != game::FRAME_BUFFER_EMPTY; x += dx, y += dy) {
+				++n;
+			}
+			return n;
+		};
+		const int32_t mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
 		out.x = (x0 + x1 + 1) * 0.5f;
 		out.y = (y0 + y1 + 1) * 0.5f;
-		out.half_w = (x1 - x0 + 1) * 0.5f + 1.5f;    // under the rim
-		out.half_h = (y1 - y0 + 1) * 0.5f + 1.5f;
-		out.colour = ((r * 255 / 31 / count) << 16) | ((g * 255 / 63 / count) << 8) | (b * 255 / 31 / count);
+		out.half_w = (x1 - x0 + 1) * 0.5f + std::min(rim(x0, my, -1, 0), rim(x1, my, 1, 0));
+		out.half_h = (y1 - y0 + 1) * 0.5f + std::min(rim(mx, y0, 0, -1), rim(mx, y1, 0, 1));
 		return true;
 	}
 
-	// Opens the 2D layer where a car goes over it: the long ones reach past the rim of their button.
-	void ignition_inject::clear_behind(const mesh_geometry& geo, const D3DMATRIX& to_view, const float focal_x,
-	                                   const float focal_y, const float center_x, const float center_y)
+	// The outside of what the scene shows for a mesh of the game's: the replacement's if there is one.
+	const ignition_inject::car_outline& ignition_inject::outline_for(IDirect3DDevice9* dev, const game::ign_mesh* mesh)
 	{
-		constexpr float W = game::screen::WIDTH, H = game::screen::HEIGHT;
-		const game::frame_buffer_lock lock;
-		if (!lock.pixels) {
-			return;
-		}
-
-		for (uint32_t t = 0; t < geo.triangle_count; ++t)
+		static game::outline_file file;
+		static bool opened = false;
+		if (!std::exchange(opened, true))
 		{
-			float x[3], y[3];
-			bool in_front = true;
-			for (int k = 0; k < 3; ++k)
+			std::error_code error;
+			const auto mods = std::filesystem::path(shared::globals::root_path) / "rtx-remix" / "mods";
+			for (std::filesystem::directory_iterator i(mods, error), end; !error && i != end; i.increment(error))
 			{
-				const D3DXVECTOR3 p(&geo.positions[(t * 3 + k) * 3]);
-				D3DXVECTOR3 v;
-				D3DXVec3TransformCoord(&v, &p, reinterpret_cast<const D3DXMATRIX*>(&to_view));
-				in_front = in_front && v.z > 1.0f;
-				x[k] = center_x + v.x / v.z * focal_x;
-				y[k] = center_y - v.y / v.z * focal_y;
-			}
-			const float area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
-			if (!in_front || fabsf(area) < 1e-3f) {
-				continue;
-			}
-
-			// Pixels whose middle the triangle covers.
-			const int32_t top = static_cast<int32_t>(std::max(0.0f, std::min({ y[0], y[1], y[2] })));
-			const int32_t bottom = static_cast<int32_t>(std::min(H - 1.0f, std::max({ y[0], y[1], y[2] })));
-			const int32_t left = static_cast<int32_t>(std::max(0.0f, std::min({ x[0], x[1], x[2] })));
-			const int32_t right = static_cast<int32_t>(std::min(W - 1.0f, std::max({ x[0], x[1], x[2] })));
-			for (int32_t py = top; py <= bottom; ++py) {
-				for (int32_t px = left; px <= right; ++px)
+				if (file.open(i->path() / "outlines.bin"))
 				{
-					const float cx = px + 0.5f, cy = py + 0.5f;
-					bool inside = true;
-					for (int k = 0; k < 3 && inside; ++k) {
-						const int n = (k + 1) % 3;
-						const float side = (x[n] - x[k]) * (cy - y[k]) - (y[n] - y[k]) * (cx - x[k]);
-						inside = area > 0.0f ? side >= 0.0f : side <= 0.0f;
-					}
-					if (inside) {
-						lock.pixels[py * lock.pitch + px] = game::FRAME_BUFFER_EMPTY;
-					}
+					shared::common::log("Ignition", std::format("outlines of {} replacement cars for the menu", file.size()),
+						shared::common::LOG_TYPE::LOG_TYPE_GREEN, true);
+					break;
 				}
 			}
 		}
+
+		const uint64_t key = game::outline_key(game::mesh_vertices(mesh), static_cast<size_t>(mesh->vertex_count));
+		const auto [it, is_new] = m_outlines.try_emplace(key);
+		auto& out = it->second;
+		game::outline data;
+		if (!is_new || !file.load(key, data)) {
+			return out;
+		}
+
+		const auto vertex_bytes = static_cast<UINT>(data.vertices.size() * sizeof(float));
+		const auto index_bytes = static_cast<UINT>(data.indices.size() * sizeof(uint32_t));
+		void* to = nullptr;
+		if (SUCCEEDED(dev->CreateVertexBuffer(vertex_bytes, D3DUSAGE_WRITEONLY, 0, D3DPOOL_MANAGED, &out.shape.vertices, nullptr))
+			&& SUCCEEDED(dev->CreateIndexBuffer(index_bytes, D3DUSAGE_WRITEONLY, D3DFMT_INDEX32, D3DPOOL_MANAGED, &out.shape.indices, nullptr))
+			&& SUCCEEDED(out.shape.vertices->Lock(0, 0, &to, 0)))
+		{
+			memcpy(to, data.vertices.data(), vertex_bytes);
+			out.shape.vertices->Unlock();
+			if (SUCCEEDED(out.shape.indices->Lock(0, 0, &to, 0)))
+			{
+				memcpy(to, data.indices.data(), index_bytes);
+				out.shape.indices->Unlock();
+				out.shape.stride = 3 * sizeof(float);
+				out.shape.vertex_count = static_cast<UINT>(data.vertices.size() / 3);
+				out.shape.triangle_count = static_cast<UINT>(data.indices.size() / 3);
+				out.points = std::move(data.points);
+			}
+		}
+		return out;
+	}
+
+	// Opens the 2D layer, which reaches the screen after everything traced, where a car goes over it.
+	//
+	// The opening is a little larger than the car, in the game's coarse pixels. What was there is handed
+	// over to be drawn again around the car's exact outline once the frame is traced.
+	void ignition_inject::open_layer(IDirect3DDevice9* dev, const game::frame_buffer_lock& lock, const mesh_geometry& geo,
+	                                 const car_outline& outline, const D3DMATRIX& to_view, const float focal_x, const float focal_y,
+	                                 const float center_x, const float center_y)
+	{
+		constexpr int32_t W = static_cast<int32_t>(game::screen::WIDTH), H = static_cast<int32_t>(game::screen::HEIGHT);
+		constexpr int32_t N = game::silhouette::SIZE;
+		static_assert(N == overlay::button::SIZE);
+		constexpr int32_t AROUND = 2;
+
+		struct pixel { float x, y; bool in_front; };
+		const auto project = [&](const float* position)
+		{
+			const D3DXVECTOR3 p(position);
+			D3DXVECTOR3 v;
+			D3DXVec3TransformCoord(&v, &p, reinterpret_cast<const D3DXMATRIX*>(&to_view));
+			return pixel{ center_x + v.x / v.z * focal_x, center_y - v.y / v.z * focal_y, v.z > 1.0f };
+		};
+		constexpr float ORIGIN[3]{};
+		const auto middle = project(ORIGIN);
+		if (!middle.in_front) {
+			return;
+		}
+
+		static game::silhouette area;
+		area.begin(static_cast<int32_t>(middle.x) - N / 2, static_cast<int32_t>(middle.y) - N / 2);
+		for (uint32_t t = 0; t < geo.triangle_count; ++t)
+		{
+			const auto a = project(&geo.positions[t * 9]), b = project(&geo.positions[t * 9 + 3]), c = project(&geo.positions[t * 9 + 6]);
+			if (a.in_front && b.in_front && c.in_front) {
+				area.add({ a.x, b.x, c.x }, { a.y, b.y, c.y });
+			}
+		}
+		for (size_t i = 0; i + 2 < outline.points.size(); i += 3) {
+			if (const auto p = project(&outline.points[i]); p.in_front) {
+				area.add(p.x, p.y);
+			}
+		}
+		static std::vector<uint8_t> open;
+		area.finish(AROUND, open);
+
+		const bool drawn = overlay::can_draw_button(dev);
+		overlay::button out{ area.left(), area.top(), {}, outline.shape, {} };
+		out.face.assign(static_cast<size_t>(N) * N, 0);
+		const auto is_open = [&](const int32_t col, const int32_t row) {
+			return col >= 0 && row >= 0 && col < N && row < N && open[static_cast<size_t>(row) * N + col];
+		};
+		for (int32_t row = 0; row < N; ++row) {
+			for (int32_t col = 0; col < N; ++col)
+			{
+				const int32_t x = area.left() + col, y = area.top() + row;
+				if (x < 0 || y < 0 || x >= W || y >= H) {
+					continue;
+				}
+				auto& at = lock.pixels[static_cast<ptrdiff_t>(y) * lock.pitch + x];
+				const uint32_t c = at, r = c >> 11, g = (c >> 5) & 63, b = c & 31;
+				if (c == game::FRAME_BUFFER_EMPTY) {
+					continue;
+				}
+
+				// The pixels next to the opening are drawn again too, in case the layer is filtered on its way.
+				bool ours = false;
+				for (int32_t dy = -1; dy <= 1; ++dy) {
+					for (int32_t dx = -1; dx <= 1; ++dx) {
+						ours = ours || is_open(col + dx, row + dy);
+					}
+				}
+				if (ours) {
+					out.face[static_cast<size_t>(row) * N + col] = 0xFF000000u | (((r << 3) | (r >> 2)) << 16)
+						| (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
+				}
+				if (is_open(col, row)) {
+					at = game::FRAME_BUFFER_EMPTY;
+				}
+			}
+		}
+		if (!drawn) {
+			return;
+		}
+
+		if (!out.car.triangle_count) {
+			out.car = { geo.vertex_buffer, nullptr, sizeof(ffp_vertex), geo.triangle_count * 3, geo.triangle_count };
+		}
+		D3DXMATRIX window(D3DMATRIX{});         // its own constructor leaves it unset
+		window._11 = 2.0f * focal_x / N;
+		window._22 = 2.0f * focal_y / N;
+		window._31 = 2.0f * (center_x - static_cast<float>(area.left())) / N - 1.0f;
+		window._32 = 1.0f - 2.0f * (center_y - static_cast<float>(area.top())) / N;
+		window._33 = 0.5f;
+		window._34 = 1.0f;
+		out.to_window = *reinterpret_cast<const D3DXMATRIX*>(&to_view) * window;
+		overlay::add_button(std::move(out));
 	}
 
 	// A flat disc in the game's own mesh format, facing the viewer.
@@ -1792,11 +1892,15 @@ namespace comp
 			m = m * *reinterpret_cast<const D3DXMATRIX*>(&back);
 
 			m_queue.push_back({ geo, m, obj->tex_page, false, true });
-			const D3DXMATRIX in_view = *reinterpret_cast<const D3DXMATRIX*>(&world) * *reinterpret_cast<const D3DXMATRIX*>(&from);
 
-			// Behind the car goes the button it stands on.
+			// The button the car stands on stays 2D. Behind the car, a disc in its colour is what shows
+			// through the windows; nothing else of it is seen.
+			const game::frame_buffer_lock lock;
+			if (!lock.pixels) {
+				continue;
+			}
 			menu_button button{};
-			if (take_menu_button(static_cast<int32_t>(px), static_cast<int32_t>(py), button))
+			if (find_menu_button(lock, static_cast<int32_t>(px), static_cast<int32_t>(py), button))
 			{
 				const auto disc = geometry_for(dev, menu_disc());
 				const float depth = MENU_CAR_DEPTH + MENU_DISC_BEHIND;
@@ -1812,8 +1916,8 @@ namespace comp
 				}
 			}
 
-			clear_behind(*geo, in_view, focal_x, focal_y, static_cast<float>(scene.center_x + offset[0]),
-				static_cast<float>(scene.center_y + offset[1]));
+			open_layer(dev, lock, *geo, outline_for(dev, obj->mesh), m * *reinterpret_cast<const D3DXMATRIX*>(&m_menu.view),
+				game::menu_race::FOCAL_X, game::menu_race::FOCAL_Y, game::menu_race::CENTER_X, game::menu_race::CENTER_Y);
 		}
 	}
 

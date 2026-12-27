@@ -2,6 +2,7 @@
 
 #include "screen_fit.hpp"
 #include "ignition_inject.hpp"
+#include "overlay.hpp"
 #include "shared/common/config.hpp"
 
 #include <array>
@@ -45,13 +46,20 @@ namespace comp::screen_fit
 		draw_messages_t o_draw_messages = nullptr;
 		draw_sprite_t o_draw_sprite = nullptr;
 
+		using race_iris_t = void(__cdecl*)(int);
+		using menu_iris_t = void(__cdecl*)(double);
+		race_iris_t o_race_iris = nullptr;
+		menu_iris_t o_menu_iris = nullptr;
+
 		bool s_in_hud = false;
+		bool s_hud_drawn = false;
 		hud::layout s_hud;              // of the frame being drawn
 		std::vector<hud::piece> s_pieces;
 
 		bool s_world_this_frame = false;
 		IDirect3DSurface9* s_target = nullptr;      // identity only, never dereferenced
 		IDirect3DSurface9* s_cleared[2]{};
+		IDirect3DSurface9* s_drawn = nullptr;       // nGlide's surface of this frame
 
 		bool surface_size(IDirect3DSurface9* surface, UINT& w, UINT& h)
 		{
@@ -192,23 +200,62 @@ namespace comp::screen_fit
 			const auto s = game::get_drawn_sprite();
 			const int32_t x = (pos[0] - s->anchor_x) >> 8, y = (pos[1] - s->anchor_y) >> 8;
 			const int32_t w = (s->u1 >> 8) - (s->u0 >> 8), h = (s->v1 >> 8) - (s->v0 >> 8);
-			if (s_in_hud && corner_hud()) {
-				s_hud.add({ static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + w), static_cast<float>(y + h) });
+			const hud::rect drawn{ static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + w), static_cast<float>(y + h) };
+			if (s_in_hud) {
+				if (corner_hud()) {
+					s_hud.add(drawn);
+					s_hud_drawn = true;
+				}
 			}
-			else if (const auto inject = ignition_inject::get(); inject && inject->menu_scene_shown())
+			else if (const auto inject = ignition_inject::get(); inject && inject->scene_captured())
 			{
-				// Four small sprites round off the corners of the menu's 4:3 picture. The rebuilt scene
-				// fills the whole screen, where they would float in the middle of it.
+				// Four small sprites round off the corners of the 4:3 picture, in a race and in the menu.
+				// With a 3D view that fills the whole screen they belong in the corners of that.
 				constexpr int32_t RIGHT = static_cast<int32_t>(game::screen::WIDTH), BOTTOM = static_cast<int32_t>(game::screen::HEIGHT);
-				if (w == h && w < 32 && (x == 0 || x + w == RIGHT) && (y == 0 || y + h == BOTTOM))
-				{
-					const game::frame_buffer_lock lock;
-					for (int32_t row = y; lock.pixels && row < y + h; ++row) {
-						std::fill_n(lock.pixels + row * lock.pitch + x, w, game::FRAME_BUFFER_EMPTY);
-					}
+				if (w == h && w < 32 && (x == 0 || x + w == RIGHT) && (y == 0 || y + h == BOTTOM)) {
+					s_hud.add(drawn);
 				}
 			}
 			return result;
+		}
+
+		// The game's irises blacken pixels of its 4:3 frame buffer, which leaves the sides open and is cut
+		// up along with the HUD. Ours goes over everything at the end of the frame.
+		bool replace_iris(const float game_rows)
+		{
+			if (!s_measured || !s_back_w) {
+				return false;
+			}
+			overlay::set_iris(game_rows);
+
+			// Remix traces up to the first 2D draw of a frame, so there has to be one for the iris to end
+			// up on top of.
+			const game::frame_buffer_lock lock;
+			if (lock.pixels) {
+				lock.pixels[0] = 0;
+			}
+			return true;
+		}
+
+		void __cdecl hk_race_iris(const int radius)
+		{
+			if (!replace_iris(static_cast<float>(radius) * 4.0f)) {
+				o_race_iris(radius);
+			}
+		}
+
+		void __cdecl hk_menu_iris(const double radius)
+		{
+			if (!replace_iris(static_cast<float>(radius) * 8.0f)) {
+				o_menu_iris(radius);
+			}
+		}
+
+		void finish(IDirect3DDevice9* dev, IDirect3DSurface9* picture)
+		{
+			if (picture && s_measured && s_back_w) {
+				overlay::draw(dev, picture, screen::fit(static_cast<float>(s_back_w), static_cast<float>(s_back_h)));
+			}
 		}
 
 		UINT vertex_count(const D3DPRIMITIVETYPE type, const UINT primitives)
@@ -341,7 +388,8 @@ namespace comp::screen_fit
 				for (const UINT k : a) {
 					centre += game_x(position(source.data() + static_cast<size_t>(k) * stride)[0]) / 3.0f;
 				}
-				const float shift = static_cast<float>(hud::side_of(centre)) * margin;
+				// The needle and the speed bar, which go with the HUD.
+				const float shift = s_hud_drawn ? static_cast<float>(hud::side_of(centre)) * margin : 0.0f;
 				for (const UINT k : a) {
 					position(emit(source.data() + static_cast<size_t>(k) * stride))[0] += shift;
 				}
@@ -385,6 +433,13 @@ namespace comp::screen_fit
 		};
 		const bool sprites = detour(game::ADDR_DrawSprite, hk_draw_sprite, reinterpret_cast<void**>(&o_draw_sprite));
 
+		if (!detour(game::ADDR_RaceIris, hk_race_iris, reinterpret_cast<void**>(&o_race_iris))
+			|| !detour(game::ADDR_MenuIris, hk_menu_iris, reinterpret_cast<void**>(&o_menu_iris)))
+		{
+			shared::common::log("IgnAspect", "failed to hook the irises - they cover the 4:3 image only",
+				shared::common::LOG_TYPE::LOG_TYPE_ERROR, true);
+		}
+
 		if (corner_hud())
 		{
 			if (!sprites
@@ -403,14 +458,21 @@ namespace comp::screen_fit
 		s_scissor_is_whole_image = false;
 		s_scissor = {};
 		s_target_w = s_target_h = s_back_w = s_back_h = 0;
-		s_target = s_cleared[0] = s_cleared[1] = nullptr;
+		s_target = s_cleared[0] = s_cleared[1] = s_drawn = nullptr;
+		overlay::on_device_reset();
 	}
 
 	void on_present()
 	{
 		s_world_this_frame = false;
 		s_hud.clear();
-		s_cleared[0] = s_cleared[1] = nullptr;
+		s_hud_drawn = false;
+		s_cleared[0] = s_cleared[1] = s_drawn = nullptr;
+		overlay::on_present();
+	}
+
+	void on_end_scene(IDirect3DDevice9* dev) {
+		finish(dev, s_drawn);
 	}
 
 	void on_world_submitted() {
@@ -471,6 +533,7 @@ namespace comp::screen_fit
 		}
 
 		clear_sides(dev);
+		s_drawn = s_target;
 
 		const auto* bytes = static_cast<const uint8_t*>(vertices);
 		s_vertices.assign(bytes, bytes + static_cast<size_t>(n) * stride);
@@ -533,9 +596,9 @@ namespace comp::screen_fit
 
 		s_scissor_is_whole_image = whole_image;
 		storage = apply(correction(), *rect);
-		if (corner_hud() && s_clip[0] <= 0.0f && s_clip[2] >= screen::WIDTH - 1.0f)
+		if (s_clip[0] <= 0.0f && s_clip[2] >= screen::WIDTH - 1.0f)
 		{
-			// The HUD's own pieces end up beside the 4:3 image.
+			// The HUD's pieces and the rounded corners end up beside the 4:3 image.
 			storage.left = 0;
 			storage.right = static_cast<LONG>(s_back_w);
 		}
@@ -561,6 +624,7 @@ namespace comp::screen_fit
 		if (dst == back && src_screen)
 		{
 			// The once-a-frame copy. Our image already fills the surface.
+			finish(dev, src);
 			src_rect = nullptr;
 			dst_rect = nullptr;
 			return;

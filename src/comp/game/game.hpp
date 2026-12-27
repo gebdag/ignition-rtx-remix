@@ -133,6 +133,30 @@ namespace comp::game
 		frame_buffer_lock& operator=(const frame_buffer_lock&) = delete;
 	};
 
+	// The black iris that opens and closes on the race and on the menu. Both blacken every pixel of the
+	// frame buffer outside a circle, so neither reaches past the 4:3 image. The argument is the radius
+	// in units of 4 and 8 of the game's rows; the menu passes a double.
+	constexpr uint32_t ADDR_RaceIris = 0x00437600u;
+	constexpr uint32_t ADDR_MenuIris = 0x00406620u;
+
+	// Sound. Effects are mixed in software into a looping DirectSound buffer, in blocks of 10 ms that
+	// have to stay ahead of what is being played. See sound.hpp.
+	constexpr uint32_t ADDR_SoundOpen = 0x00455BB0u;             // (settings)
+	constexpr uint32_t ADDR_SoundClose = 0x00455CE0u;
+	constexpr uint32_t ADDR_SoundPump = 0x00455CA0u;             // mixes the blocks that are due
+	constexpr uint32_t ADDR_SoundSilence = 0x00455D20u;          // stops the buffer and empties it
+	constexpr uint32_t ADDR_SoundPlay = 0x00455DD0u;             // (voice)
+	constexpr uint32_t ADDR_SoundUnloadSample = 0x00456FA0u;     // (bank, set, sample)
+	constexpr uint32_t ADDR_SoundLoadSet = 0x00457010u;          // (path, bank, set)
+	constexpr uint32_t ADDR_SoundLoadBank = 0x004573D0u;         // (path, bank)
+	constexpr uint32_t ADDR_CdIsPlaying = 0x00455F30u;
+	constexpr uint32_t ADDR_g_soundState = 0x0048FC40u;          // -1 while closed
+	constexpr uint32_t ADDR_g_soundReady = 0x00507200u;          // 1 while there is a buffer
+	constexpr uint32_t ADDR_g_soundLead = 0x005071C8u;           // bytes kept ahead of the play position
+	constexpr uint32_t ADDR_g_soundBufferSize = 0x005071F8u;     // bytes
+	constexpr uint32_t ADDR_g_soundFrameSize = 0x005071F4u;      // bytes
+	constexpr uint32_t ADDR_g_soundBlockFrames = 0x006236ECu;    // frames in one block
+
 	// The per-pass visibility filter. Objects carry a tag at +0x24; a pass includes an object
 	// when the tag is 0 or equals this value.
 	constexpr uint32_t ADDR_g_visibilityFilter = 0x00622E84u;

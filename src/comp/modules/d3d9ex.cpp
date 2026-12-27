@@ -350,6 +350,7 @@ namespace comp
 	HRESULT d3d9ex::D3D9Device::EndScene()
 	{
 		TRACE_IF_ACTIVE_NOARGS(trace_EndScene);
+		screen_fit::on_end_scene(m_pIDirect3DDevice9);
 
 		if (imgui::is_initialized()) {
 			imgui::get()->on_present();

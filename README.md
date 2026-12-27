@@ -20,11 +20,12 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 - Wheels lifted out of the road surface, which the original depth-bucket renderer hid
 - Render rate unlocked from the 36 Hz logic tick (game speed unchanged)
 - HUD and menus kept, world raster suppressed
-- Correct aspect ratio on any screen: the 3D view widens, the menus stay 4:3
+- Correct aspect ratio on any screen: the 3D view widens, the menus stay 4:3, and the circles that open and close over the picture cover all of it
 - Race HUD in the corners of a wide screen (`HudCorners=0` keeps it inside the 4:3 image)
 - Car bodies held off their own tyres when they lean (`BodyLeanLimit=0` leans them as far as the game does)
 - The Beetle's whip aerial, lines and a flat ball in the original, drawn as a solid rod and ball
-- Path traced menu: the race playing behind it, originally a 17 fps recording of flat triangles, is rebuilt in 3D and moves at the full frame rate, and the car selection is traced too (`MenuScene=0` plays the recording)
+- Path traced menu: the race playing behind it, originally a 17 fps recording of flat triangles, is rebuilt in 3D and moves at the full frame rate, and so are the cars in the car selection, while their buttons stay the flat 2D of the game (`MenuScene=0` plays the recording)
+- Sound without the hitches of a missing music CD and of slow frames (`SteadySound=0` leaves it to the game)
 - F4 debug overlay (ImGui)
 
 ## Requirements

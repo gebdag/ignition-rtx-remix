@@ -5,6 +5,7 @@
 #include "modules/ignition_inject.hpp"
 #include "modules/diagnostics.hpp"
 #include "modules/skinning.hpp"
+#include "modules/sound.hpp"
 #include "modules/tracer.hpp"
 #include "shared/common/remix_api.hpp"
 #include "shared/common/config.hpp"
@@ -89,6 +90,8 @@ namespace comp
 		// Ignition submits nothing usable through D3D9 itself -- nGlide hands Remix
 		// screen-space triangles. This module supplies the object-space geometry instead.
 		shared::common::loader::module_loader::register_module(std::make_unique<ignition_inject>());
+
+		sound::install();
 
 		auto& cfg = shared::common::config::get();
 

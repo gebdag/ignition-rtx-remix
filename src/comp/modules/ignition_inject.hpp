@@ -1,6 +1,7 @@
 #pragma once
 
 #include "menu_scene.hpp"
+#include "overlay.hpp"
 
 namespace comp
 {
@@ -113,7 +114,8 @@ namespace comp
 		// Called in place of drawing the recording behind the menu. False when it has to be drawn
 		// after all.
 		bool show_menu_scene();
-		bool menu_scene_shown() const { return m_menu_shown; }
+		// Whether this frame has a 3D view, which then fills the whole screen.
+		bool scene_captured() const { return m_scene_valid; }
 
 	private:
 		// Position, flat face normal, UV. Ignition stores no normals and its UVs are per-face,
@@ -327,11 +329,17 @@ namespace comp
 		// scene's camera sees it at the same place and size.
 		void capture_menu_car(IDirect3DDevice9* dev, const game::ign_scene& scene, game::ign_object** objects);
 
+		// In game pixels, the rim included.
 		struct menu_button { float x, y, half_w, half_h; uint32_t colour; };
-		static bool take_menu_button(int32_t px, int32_t py, menu_button& out);
+		static bool find_menu_button(const game::frame_buffer_lock& lock, int32_t px, int32_t py, menu_button& out);
 		static game::ign_mesh* menu_disc();
-		static void clear_behind(const mesh_geometry& geo, const D3DMATRIX& to_view, float focal_x, float focal_y,
-		                         float center_x, float center_y);
+
+		struct car_outline { overlay::shape shape; std::vector<float> points; };
+		const car_outline& outline_for(IDirect3DDevice9* dev, const game::ign_mesh* mesh);
+		static void open_layer(IDirect3DDevice9* dev, const game::frame_buffer_lock& lock, const mesh_geometry& geo,
+		                       const car_outline& outline, const D3DMATRIX& to_view, float focal_x, float focal_y,
+		                       float center_x, float center_y);
+		std::unordered_map<uint64_t, car_outline> m_outlines;       // by game::outline_key; empty for unknown ones
 
 		static constexpr int32_t MENU_NEAR = 4;
 		static constexpr float MENU_CAR_DEPTH = 40.0f;
