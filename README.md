@@ -16,7 +16,7 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 
 - Object-space geometry injection with the game's textures, palettes and animated texture frames
 - Sprites and coloured (untextured) triangles
-- Smoothed vertex normals (Ignition has none) with a configurable crease angle
+- Smoothed vertex normals (Ignition has none), across the joints between pieces of the track too, with a configurable crease angle
 - Wheels lifted out of the road surface, which the original depth-bucket renderer hid
 - Render rate unlocked from the 36 Hz logic tick (game speed unchanged)
 - HUD and menus kept, world raster suppressed
@@ -26,6 +26,7 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 - The Beetle's whip aerial, lines and a flat ball in the original, drawn as a solid rod and ball
 - Path traced menu: the race playing behind it, originally a 17 fps recording of flat triangles, is rebuilt in 3D and moves at the full frame rate, and so are the cars in the car selection, while their buttons stay the flat 2D of the game (`MenuScene=0` plays the recording)
 - Sound without the hitches of a missing music CD and of slow frames (`SteadySound=0` leaves it to the game)
+- The music, from the `MUSIC` folder of the GOG version instead of a CD (`Music`, `MusicVolume`)
 - F4 debug overlay (ImGui)
 
 ## Requirements

@@ -22,6 +22,16 @@ namespace comp
 		game::TransformAllObjects_t o_transform_all_objects = nullptr;
 		game::UploadTexture_t o_upload_texture = nullptr;
 		game::RunDisplayList_t o_run_display_list = nullptr;
+		game::CreateObjectGrid_t o_create_object_grid = nullptr;
+
+		// Each level makes a new one, with its scenery in it.
+		bool s_level_changed = false;
+
+		int __cdecl hk_create_object_grid(const int32_t max_x, const int32_t max_z, const int32_t objects)
+		{
+			s_level_changed = true;
+			return o_create_object_grid(max_x, max_z, objects);
+		}
 
 		// Drops the world display list before it becomes Glide calls, leaving 2D overlays
 		// untouched. Identified by return address because one function serves every list.
@@ -235,7 +245,7 @@ namespace comp
 			auto& cfg = shared::common::config::get();
 			s_smooth_normals = cfg.get_bool("Ignition", "SmoothNormals", true);
 			const float deg = cfg.get_float("Ignition", "SmoothAngleDegrees", 60.0f);
-			s_smooth_cos_threshold = cosf(deg * 3.14159265f / 180.0f);
+			s_smooth_cos_threshold = cosf(deg * 3.14159265f / 180.0f) - 1e-4f;   // the limit itself is still smooth
 			s_ground_lift = cfg.get_bool("Ignition", "GroundLift", true);
 			s_body_lean_limit = cfg.get_float("Ignition", "BodyLeanLimit", 2.0f) * 3.14159265f / 180.0f;
 			s_log_animation = cfg.get_bool("Ignition", "LogAnimation", false);
@@ -342,6 +352,13 @@ namespace comp
 		{
 			shared::common::log("Ignition", std::format("failed to hook UploadTexture @ 0x{:08X}",
 				game::ADDR_UploadTexture), shared::common::LOG_TYPE::LOG_TYPE_ERROR, true);
+		}
+
+		if (!shared::utils::hook::detour(game::rebase(game::ADDR_CreateObjectGrid), hk_create_object_grid,
+			reinterpret_cast<void**>(&o_create_object_grid)))
+		{
+			shared::common::log("Ignition", std::format("failed to hook CreateObjectGrid @ 0x{:08X}",
+				game::rebase(game::ADDR_CreateObjectGrid)), shared::common::LOG_TYPE::LOG_TYPE_ERROR, true);
 		}
 
 		if (!shared::utils::hook::detour(game::rebase(game::ADDR_RunDisplayList), hk_run_display_list,
@@ -566,7 +583,8 @@ namespace comp
 	// sequentially and never indexed. Object-space Y is negated to match the transform, which
 	// computes world Y as (object.y - vertex.y).
 	bool ignition_inject::extract_geometry(const game::ign_mesh* mesh, std::vector<ffp_vertex>& out,
-	                                       std::vector<mesh_part>& parts)
+	                                       std::vector<mesh_part>& parts,
+	                                       const std::vector<game::normals::vec3>* shared_normals)
 	{
 		const auto verts = game::mesh_vertices(mesh);
 		const auto face_base = static_cast<const uint8_t*>(game::mesh_faces(mesh));
@@ -592,7 +610,6 @@ namespace comp
 			bool textured;
 			game::face_material material;
 			int32_t src_index[3];             // mesh vertex indices, for sharing normals
-			float area_nx, area_ny, area_nz;  // un-normalised face normal (length == 2*area)
 			ffp_vertex v[3];
 			int32_t tile;                     // NO_TILE unless the UVs sit inside one frame
 		};
@@ -667,8 +684,6 @@ namespace comp
 					tri[k].v = static_cast<float>(uv[k][1]) / 65536.0f;
 				}
 
-				// Face normal, weighted by triangle area via the un-normalised cross
-				// product so that large faces dominate the smoothed result.
 				const float ax = tri[1].x - tri[0].x, ay = tri[1].y - tri[0].y, az = tri[1].z - tri[0].z;
 				const float bx = tri[2].x - tri[0].x, by = tri[2].y - tri[0].y, bz = tri[2].z - tri[0].z;
 				float nx = ay * bz - az * by;
@@ -677,8 +692,6 @@ namespace comp
 				const float len = sqrtf(nx * nx + ny * ny + nz * nz);
 
 				pending_tri pt{};
-				pt.area_nx = nx; pt.area_ny = ny; pt.area_nz = nz;
-
 				if (len > 1e-6f) { nx /= len; ny /= len; nz /= len; }
 				else { nx = 0.0f; ny = 1.0f; nz = 0.0f; }
 
@@ -738,40 +751,29 @@ namespace comp
 			return false;
 		}
 
-		// Smooth normals across faces that share a mesh vertex.
-		//
-		// Ignition stores no normals, and the per-face UVs force a vertex split per triangle,
-		// so flat shading is what falls out naturally -- and it makes the terrain read as
-		// faceted. Accumulating the area-weighted face normals per *source* vertex index
-		// recovers the shared normal the geometry implies.
-		//
-		// A crease threshold keeps genuine hard edges hard: if a face disagrees with the
-		// accumulated normal by more than the configured angle it keeps its flat normal, so
-		// box-like scenery does not turn into a blob.
+		// Ignition stores no normals, and flat shading shows every triangle of the terrain. A mesh that
+		// is part of the scenery takes the normals it shares with its neighbours; anything else is
+		// smoothed on its own.
 		if (s_smooth_normals)
 		{
-			std::vector<float> acc(static_cast<size_t>(n_verts) * 3, 0.0f);
-			for (const auto& t : tris) {
-				for (const int32_t vi : t.src_index) {
-					acc[vi * 3 + 0] += t.area_nx;
-					acc[vi * 3 + 1] += t.area_ny;
-					acc[vi * 3 + 2] += t.area_nz;
-				}
-			}
-
-			for (int32_t v = 0; v < n_verts; ++v) {
-				float* n = &acc[v * 3];
-				const float l = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-				if (l > 1e-6f) { n[0] /= l; n[1] /= l; n[2] /= l; }
-			}
-
-			for (auto& t : tris) {
-				for (int k = 0; k < 3; ++k) {
-					const float* n = &acc[t.src_index[k] * 3];
-					const float d = t.v[k].nx * n[0] + t.v[k].ny * n[1] + t.v[k].nz * n[2];
-					if (d >= s_smooth_cos_threshold) {
-						t.v[k].nx = n[0]; t.v[k].ny = n[1]; t.v[k].nz = n[2];
+			std::vector<game::normals::vec3> own;
+			if (!shared_normals || shared_normals->size() != tris.size() * 3)
+			{
+				std::vector<game::normals::point> corners;
+				corners.reserve(tris.size() * 3);
+				for (const auto& t : tris) {
+					for (const int32_t i : t.src_index) {
+						corners.push_back({ verts[i].x, -verts[i].y, verts[i].z });
 					}
+				}
+				game::normals::weld(corners, s_smooth_cos_threshold, own);
+				shared_normals = &own;
+			}
+			const auto* n = shared_normals->data();
+			for (auto& t : tris) {
+				for (auto& v : t.v) {
+					v.nx = n->x; v.ny = n->y; v.nz = n->z;
+					++n;
 				}
 			}
 		}
@@ -808,7 +810,11 @@ namespace comp
 	{
 		std::vector<ffp_vertex> vertices;
 		std::vector<mesh_part> parts;
-		if (!extract_geometry(mesh, vertices, parts)) {
+		const auto* shared_normals = m_level_normals.find(mesh);
+		if (!shared_normals) {
+			shared_normals = m_menu_normals.find(mesh);
+		}
+		if (!extract_geometry(mesh, vertices, parts, shared_normals)) {
 			return false;
 		}
 
@@ -1415,6 +1421,34 @@ namespace comp
 		return true;
 	}
 
+	// Smooths the whole track in one go. It has to happen before its first piece is drawn: Remix takes
+	// the normals of a shape once, and looks again only when its positions change.
+	void ignition_inject::smooth_level()
+	{
+		std::vector<game::normals::field::placed> pieces;
+		game::for_each_placed_object([&](const game::ign_object* o)
+		{
+			const auto* mesh = o->mesh;
+			if (mesh && game::object_is_unrotated(o) && !game::aerial::is(mesh)
+				&& mesh->vertex_count > 0 && mesh->vertex_count <= MAX_SANE_VERTICES
+				&& mesh->face_count > 0 && mesh->face_count <= MAX_SANE_FACES) {
+				pieces.push_back({ mesh, { o->pos_x, o->pos_y, o->pos_z } });
+			}
+		});
+
+		const auto known = m_level_normals.size();
+		m_level_normals.build(pieces, s_smooth_cos_threshold, [this](const game::ign_mesh* mesh)
+		{
+			if (const auto it = m_geometry.find(const_cast<game::ign_mesh*>(mesh)); it != m_geometry.end()) {
+				it->second.signature = 0;            // fills it again
+			}
+		});
+		if (!known) {
+			shared::common::log("Ignition", std::format("smoothed {} pieces of scenery together", pieces.size()),
+				shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
+		}
+	}
+
 	void ignition_inject::capture_scene()
 	{
 		++m_captures;
@@ -1482,6 +1516,25 @@ namespace comp
 			}
 
 			++m_captures_merged_pass;
+		}
+
+		if (s_smooth_normals)
+		{
+			if (s_level_changed) {
+				s_level_changed = false;
+				m_level_normals.clear();
+			}
+			// Everything that is drawn comes from the same grid, so after this all of it is known.
+			for (int32_t i = 0; i < scene->object_count; ++i)
+			{
+				const auto obj = objects[i];
+				if (obj && obj->mesh && game::object_is_unrotated(obj) && !m_level_normals.knows(obj->mesh) && !game::aerial::is(obj->mesh)
+					&& obj->mesh->vertex_count > 0 && obj->mesh->vertex_count <= MAX_SANE_VERTICES
+					&& obj->mesh->face_count > 0 && obj->mesh->face_count <= MAX_SANE_FACES) {
+					smooth_level();
+					break;
+				}
+			}
 		}
 
 		for (int32_t i = 0; i < scene->object_count; ++i)
@@ -1556,6 +1609,17 @@ namespace comp
 		m_scene.center_y = game::menu_race::CENTER_Y;
 		m_scene.near_clamp = MENU_NEAR;
 		m_list_offset[0] = m_list_offset[1] = 0;
+
+		if (s_smooth_normals && !m_menu_normals.size())
+		{
+			std::vector<game::normals::field::placed> pieces;
+			for (const auto& i : m_menu.instances) {
+				if (i.type == menu_scene::kind::track) {
+					pieces.push_back({ i.mesh, { lroundf(i.world._41), lroundf(i.world._42), lroundf(i.world._43) } });
+				}
+			}
+			m_menu_normals.build(pieces, s_smooth_cos_threshold, [](const game::ign_mesh*) {});
+		}
 
 		for (const auto& i : m_menu.instances)
 		{

@@ -1,6 +1,7 @@
 #include "std_include.hpp"
 
 #include "sound.hpp"
+#include "music.hpp"
 #include "comp/game/game.hpp"
 #include "shared/common/config.hpp"
 
@@ -83,6 +84,9 @@ namespace comp::sound
 
 		int __cdecl hk_cd_is_playing()
 		{
+			if (music::available()) {
+				return o_cd_is_playing();
+			}
 			static bool no_cd = false;
 			if (no_cd) {
 				return 1;

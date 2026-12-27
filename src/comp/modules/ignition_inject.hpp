@@ -2,6 +2,7 @@
 
 #include "menu_scene.hpp"
 #include "overlay.hpp"
+#include "comp/game/normals.hpp"
 
 namespace comp
 {
@@ -269,7 +270,9 @@ namespace comp
 		const mesh_geometry* geometry_for(IDirect3DDevice9* dev, game::ign_mesh* mesh);
 		bool fill_geometry(IDirect3DDevice9* dev, const game::ign_mesh* mesh, mesh_geometry& geo);
 		static bool extract_geometry(const game::ign_mesh* mesh, std::vector<ffp_vertex>& out,
-		                            std::vector<mesh_part>& parts);
+		                            std::vector<mesh_part>& parts,
+		                            const std::vector<game::normals::vec3>* shared_normals);
+		void smooth_level();
 
 		// Textures arrive before a device exists, so the raw 8bpp page is kept and converted on
 		// first use. `tile` cuts one 64x64 frame out of the page instead of returning the whole
@@ -317,6 +320,7 @@ namespace comp
 		std::unordered_set<const game::ign_object*> m_queued_objects;
 
 		std::unordered_map<game::ign_mesh*, mesh_geometry> m_geometry;
+		game::normals::field m_level_normals, m_menu_normals;
 
 		std::vector<sprite_instance> m_sprites;
 		std::vector<ffp_vertex> m_sprite_vertices;

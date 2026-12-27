@@ -5,6 +5,7 @@
 #include "modules/ignition_inject.hpp"
 #include "modules/diagnostics.hpp"
 #include "modules/skinning.hpp"
+#include "modules/music.hpp"
 #include "modules/sound.hpp"
 #include "modules/tracer.hpp"
 #include "shared/common/remix_api.hpp"
@@ -91,6 +92,7 @@ namespace comp
 		// screen-space triangles. This module supplies the object-space geometry instead.
 		shared::common::loader::module_loader::register_module(std::make_unique<ignition_inject>());
 
+		music::install();
 		sound::install();
 
 		auto& cfg = shared::common::config::get();

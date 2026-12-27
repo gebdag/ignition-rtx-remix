@@ -251,6 +251,29 @@ namespace comp::game
 		return *reinterpret_cast<ign_object***>(rebase(ADDR_g_objectList));
 	}
 
+	// Every object of a level hangs in a grid of cells 256 units wide: the cell points to its first
+	// object, and each object to the next. The renderer picks what to draw from the cells ahead.
+	constexpr uint32_t ADDR_CreateObjectGrid = 0x0044AEF0u;      // (max x, max z, number of objects)
+	constexpr uint32_t ADDR_g_objectGrid = 0x00621E9Cu;
+	constexpr uint32_t ADDR_g_objectGridWidth = 0x00622E68u;     // in cells
+	constexpr uint32_t ADDR_g_objectGridMaxZ = 0x006236C0u;      // in units
+	constexpr uint32_t OBJECT_NEXT = 0x26u;
+	using CreateObjectGrid_t = int(__cdecl*)(int32_t, int32_t, int32_t);
+
+	template <typename Function>
+	void for_each_placed_object(Function&& f)
+	{
+		const auto* cells = *reinterpret_cast<ign_object***>(rebase(ADDR_g_objectGrid));
+		const int32_t count = *reinterpret_cast<const int32_t*>(rebase(ADDR_g_objectGridWidth))
+			* ((*reinterpret_cast<const int32_t*>(rebase(ADDR_g_objectGridMaxZ)) + 255) / 256);
+		for (int32_t i = 0; cells && i < count; ++i) {
+			for (const auto* o = cells[i]; o; ) {
+				f(o);
+				memcpy(&o, reinterpret_cast<const uint8_t*>(o) + OBJECT_NEXT, sizeof(o));   // not aligned
+			}
+		}
+	}
+
 	// Camera angle -> radians, with the game's own sign convention. The constant at 0x0046DC50
 	// is -pi/1800, NOT -pi/180: angles are in 1/10 degree units, so a full turn is 3600. The
 	// negation is folded in here rather than applied ad hoc at each call site.
