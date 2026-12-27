@@ -269,9 +269,11 @@ namespace comp
 
 		const mesh_geometry* geometry_for(IDirect3DDevice9* dev, game::ign_mesh* mesh);
 		bool fill_geometry(IDirect3DDevice9* dev, const game::ign_mesh* mesh, mesh_geometry& geo);
+		static ffp_vertex continue_triangle(const ffp_vertex (&t)[3], float x, float y, float z);
+		static bool same_side(const ffp_vertex (&a)[3], const ffp_vertex (&b)[3]);
 		static bool extract_geometry(const game::ign_mesh* mesh, std::vector<ffp_vertex>& out,
 		                            std::vector<mesh_part>& parts,
-		                            const std::vector<game::normals::vec3>* shared_normals);
+		                            const game::normals::field::entry* shared);
 		void smooth_level();
 
 		// Textures arrive before a device exists, so the raw 8bpp page is kept and converted on

@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "seams.hpp"
 #include "structs.hpp"
 
 // Smooth normals for meshes that come without any.
@@ -138,7 +139,8 @@ namespace comp::game::normals
 	}
 
 	// The corners of every triangle the mesh draws, in the order of its faces, with y pointing up.
-	inline void append_corners(const ign_mesh* mesh, const point& at, std::vector<point>& out)
+	// `solid`, when asked for, tells of each triangle whether it is opaque: 2 all over, 1 but for holes.
+	inline void append_corners(const ign_mesh* mesh, const point& at, std::vector<point>& out, std::vector<uint8_t>* solid = nullptr)
 	{
 		const auto* v = mesh_vertices(mesh);
 		const auto* cur = static_cast<const uint8_t*>(mesh_faces(mesh));
@@ -165,22 +167,36 @@ namespace comp::game::normals
 				for (const int32_t k : c) {
 					out.push_back({ at.x + v[k].x, at.y - v[k].y, at.z + v[k].z });
 				}
+				if (solid) {
+					const auto material = face_material_for(op);
+					solid->push_back(material.blend != face_blend::opaque ? uint8_t{ 0 } : material.chroma_keyed ? uint8_t{ 1 } : uint8_t{ 2 });
+				}
 			}
 			cur += stride;
 		}
 	}
 
-	// The normals of meshes that stand still, smoothed across each other.
+	// What meshes that stand still have from each other: normals smoothed across them, and patches over
+	// the slits between those that are the ground.
 	class field
 	{
 	public:
+		struct patch { uint32_t beside; vec3 at[3]; };       // next to that triangle, in the mesh's own space
+		struct entry
+		{
+			std::vector<ign_vertex> vertices;
+			std::vector<vec3> corners;
+			std::vector<patch> patches;
+		};
+
 		void clear() { m_meshes.clear(); }
 		bool knows(const ign_mesh* mesh) const { return m_meshes.contains(mesh); }
 		size_t size() const { return m_meshes.size(); }
+		size_t patches() const { return m_patches; }
 
-		struct placed { const ign_mesh* mesh; point at; };
+		struct placed { const ign_mesh* mesh; point at; bool ground; };
 
-		// Calls changed(mesh) for each mesh that was known with other normals.
+		// Calls changed(mesh) for each mesh that was known with something else.
 		template <typename Changed>
 		void build(const std::vector<placed>& meshes, const float cos_limit, Changed&& changed)
 		{
@@ -195,6 +211,20 @@ namespace comp::game::normals
 
 			std::vector<vec3> all;
 			weld(corners, cos_limit, all);
+
+			std::vector<point> ground;
+			std::vector<uint8_t> solid;
+			std::vector<std::pair<uint32_t, uint32_t>> from;         // piece, and the triangle in it
+			for (size_t i = 0; i < meshes.size(); ++i) {
+				if (meshes[i].ground) {
+					append_corners(meshes[i].mesh, meshes[i].at, ground, &solid);
+					for (uint32_t t = 0; from.size() < ground.size() / 3; ++t) {
+						from.push_back({ static_cast<uint32_t>(i), t });
+					}
+				}
+			}
+			std::vector<seams::patch> patches;
+			seams::find(ground, solid, patches);
 
 			auto old = std::move(m_meshes);
 			m_meshes.clear();
@@ -211,18 +241,36 @@ namespace comp::game::normals
 				e.vertices.assign(v, v + mesh->vertex_count);
 				e.corners.assign(all.begin() + static_cast<std::ptrdiff_t>(first[i]), all.begin() + static_cast<std::ptrdiff_t>(first[i + 1]));
 			}
+			m_patches = 0;
+			for (const auto& p : patches)
+			{
+				const auto [piece, triangle] = from[p.beside];
+				auto& e = m_meshes[meshes[piece].mesh];
+				if (e.vertices.empty()) {
+					continue;
+				}
+				const point& at = meshes[piece].at;
+				auto& to = e.patches.emplace_back();
+				to.beside = triangle;
+				for (int k = 0; k < 3; ++k) {
+					to.at[k] = { static_cast<float>(p.at[k].x - at.x), static_cast<float>(p.at[k].y - at.y), static_cast<float>(p.at[k].z - at.z) };
+				}
+				++m_patches;
+			}
+			const auto same = [](const auto& a, const auto& b) {
+				return a.size() == b.size() && (a.empty() || memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
+			};
 			for (const auto& [mesh, e] : m_meshes)
 			{
 				const auto it = old.find(mesh);
-				if (it != old.end() && (it->second.corners.size() != e.corners.size()
-					|| memcmp(it->second.corners.data(), e.corners.data(), e.corners.size() * sizeof(vec3)) != 0)) {
+				if (it != old.end() && (!same(it->second.corners, e.corners) || !same(it->second.patches, e.patches))) {
 					changed(mesh);
 				}
 			}
 		}
 
 		// Null when the mesh is not one of them, or no longer the shape it was.
-		const std::vector<vec3>* find(const ign_mesh* mesh) const
+		const entry* find(const ign_mesh* mesh) const
 		{
 			const auto it = m_meshes.find(mesh);
 			if (it == m_meshes.end() || it->second.vertices.empty()
@@ -230,11 +278,11 @@ namespace comp::game::normals
 				|| memcmp(it->second.vertices.data(), mesh_vertices(mesh), it->second.vertices.size() * sizeof(ign_vertex)) != 0) {
 				return nullptr;
 			}
-			return &it->second.corners;
+			return &it->second;
 		}
 
 	private:
-		struct entry { std::vector<ign_vertex> vertices; std::vector<vec3> corners; };
 		std::unordered_map<const ign_mesh*, entry> m_meshes;
+		size_t m_patches = 0;
 	};
 }

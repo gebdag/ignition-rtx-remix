@@ -274,6 +274,54 @@ namespace comp::game
 		}
 	}
 
+	// Part of the track or the land around it, as opposed to props and to what the game adds while it runs:
+	// those have either another page of textures or a shape that is built into the executable.
+	inline bool object_is_ground(const ign_object* o)
+	{
+		static const auto image = [] {
+			const auto base = reinterpret_cast<const uint8_t*>(rebase(0x00400000u));
+			const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+			return std::pair{ base, base + nt->OptionalHeader.SizeOfImage };
+		}();
+		const auto* mesh = reinterpret_cast<const uint8_t*>(o->mesh);
+		return o->tex_page == 0 && id_is_ground(o->type) && object_is_unrotated(o) && (mesh < image.first || mesh >= image.second);
+	}
+
+	// The places of sounds and effects are marked with a triangle in the air. It faces down or hangs above
+	// every camera, so the game's backface culling hides it, but a path tracer shows both sides and lets
+	// it throw a shadow.
+	inline bool is_marker(const int32_t id, const ign_mesh* mesh)
+	{
+		if (id_is_track(id) || mesh->face_count > 2) {
+			return false;
+		}
+		if (mesh->face_count == 1) {
+			return true;
+		}
+		const auto* v = mesh_vertices(mesh);
+		const auto* cur = static_cast<const uint8_t*>(mesh_faces(mesh));
+		for (int32_t i = 0; i < mesh->face_count; ++i)
+		{
+			const auto* f = reinterpret_cast<const ign_face_tri*>(cur);
+			const uint32_t op = static_cast<uint32_t>(f->opcode) & 0xFFu;
+			if (!face_is_textured_tri(op) || f->i0 < 0 || f->i1 < 0 || f->i2 < 0
+				|| f->i0 >= mesh->vertex_count || f->i1 >= mesh->vertex_count || f->i2 >= mesh->vertex_count) {
+				return false;
+			}
+			const auto &a = v[f->i0], &b = v[f->i1], &c = v[f->i2];
+			const bool flat = a.y == b.y && a.y == c.y;
+			if (!flat || int64_t{ b.z - a.z } * (c.x - a.x) - int64_t{ b.x - a.x } * (c.z - a.z) >= 0) {
+				return false;
+			}
+			cur += FACE_STRIDE[op];
+		}
+		return true;
+	}
+
+	inline bool object_is_marker(const ign_object* o) {
+		return o->tex_page == 0 && object_is_unrotated(o) && is_marker(o->type, o->mesh);
+	}
+
 	// Camera angle -> radians, with the game's own sign convention. The constant at 0x0046DC50
 	// is -pi/1800, NOT -pi/180: angles are in 1/10 degree units, so a full turn is 3600. The
 	// negation is folded in here rather than applied ad hoc at each call site.

@@ -55,9 +55,9 @@ namespace comp::game::menu_race
 	inline constexpr int32_t TRAIN_FIRST = 209;
 	inline constexpr float TRAIN_OFFSET[] = { 0.0f, 551.0f, 1058.5f };
 
-	// Lone triangles in the air. They face away from every one of the recording's cameras, so the game
-	// never drew them, but a path tracer shows both sides.
-	inline constexpr int32_t STRAY_OBJECTS[] = { 214, 243, 247 };
+	// The tile that is a picture of an open pit, black inside a rim of planks, and the plain road the game
+	// swaps it for.
+	inline constexpr int32_t PIT_PAGE = 2, PIT_U = 0x4000, ROAD_PAGE = 0;
 
 	// Ids in CARS.PLC: ten per car, the body first and its wheels after it.
 	inline constexpr int32_t CAR_BUS = 5, CAR_POLICE = 3;

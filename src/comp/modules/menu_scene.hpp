@@ -16,6 +16,7 @@ namespace comp::menu_scene
 		D3DMATRIX world;
 		int32_t tex_base;
 		kind type;
+		bool ground = false;         // the track or the land around it
 	};
 
 	struct sprite

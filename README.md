@@ -17,6 +17,7 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 - Object-space geometry injection with the game's textures, palettes and animated texture frames
 - Sprites and coloured (untextured) triangles
 - Smoothed vertex normals (Ignition has none), across the joints between pieces of the track too, with a configurable crease angle
+- Slits between pieces of the track that do not quite meet are closed, so no sky shines through
 - Wheels lifted out of the road surface, which the original depth-bucket renderer hid
 - Render rate unlocked from the 36 Hz logic tick (game speed unchanged)
 - HUD and menus kept, world raster suppressed

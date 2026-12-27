@@ -112,6 +112,39 @@ namespace comp::menu_scene
 			}
 		}
 
+		// Some stretches of road have a pit in them, which the game opens and closes. It is a flat black
+		// picture that only ever looked like a hole in flat colours, so here the road is always whole.
+		void close_pits()
+		{
+			for (auto& o : s_track)
+			{
+				size_t at = 2 + static_cast<size_t>(o.words[0]) * 3;
+				for (int32_t f = 0; f < o.words[1] && at < o.words.size(); ++f)
+				{
+					const uint32_t op = static_cast<uint32_t>(o.words[at]) & 0xFFu;
+					const uint32_t stride = op < std::size(game::FACE_STRIDE) ? game::FACE_STRIDE[op] : 0;
+					if (!stride) {
+						break;
+					}
+					if (game::face_is_textured_tri(op))
+					{
+						auto* t = reinterpret_cast<game::ign_face_tri*>(&o.words[at]);
+						const auto in_pit = [](const int32_t u, const int32_t v) {
+							return u >= race::PIT_U && u < race::PIT_U * 2 && v >= 0 && v < 0x4000;
+						};
+						if (t->tex_sel >> 16 == race::PIT_PAGE && in_pit(t->u0, t->v0) && in_pit(t->u1, t->v1) && in_pit(t->u2, t->v2))
+						{
+							t->u0 -= race::PIT_U;
+							t->u1 -= race::PIT_U;
+							t->u2 -= race::PIT_U;
+							t->tex_sel = race::ROAD_PAGE << 16;
+						}
+					}
+					at += stride / 4;
+				}
+			}
+		}
+
 		bool make_car(const std::vector<placed_mesh>& models, const int32_t car, car_model& out)
 		{
 			const auto find = [&](const int32_t id) -> const placed_mesh* {
@@ -201,6 +234,7 @@ namespace comp::menu_scene
 			}
 
 			apply_recorded_faces();
+			close_pits();
 
 			for (const auto& [tex, base] : { std::pair{ &track_tex, TEX_TRACK }, std::pair{ &car_tex, TEX_CARS } }) {
 				for (size_t page = 0; (page + 1) * game::TEXTURE_PIXELS <= tex->size(); ++page) {
@@ -404,8 +438,8 @@ namespace comp::menu_scene
 					to_matrix(q, r);
 					out.instances.push_back({ o.mesh(), placed(r, pos, 0.0f, 0.0f, 0.0f), TEX_TRACK, kind::loose });
 				}
-				else if (std::ranges::find(race::STRAY_OBJECTS, i) == std::end(race::STRAY_OBJECTS)) {
-					out.instances.push_back({ o.mesh(), moved(o.pos[0], o.pos[1], o.pos[2]), TEX_TRACK, kind::track });
+				else if (!game::is_marker(o.id, o.mesh())) {
+					out.instances.push_back({ o.mesh(), moved(o.pos[0], o.pos[1], o.pos[2]), TEX_TRACK, kind::track, game::id_is_ground(o.id) });
 				}
 			}
 		}

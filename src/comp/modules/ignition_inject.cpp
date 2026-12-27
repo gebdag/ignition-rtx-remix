@@ -577,6 +577,55 @@ namespace comp
 		if (m_vertex_decl) { m_vertex_decl->Release(); m_vertex_decl = nullptr; }
 	}
 
+	// The vertex of a point next to a triangle: its texture carries on across the edge as far as the
+	// triangle's own piece of it goes, and the shading is that of the nearest place on the triangle.
+	ignition_inject::ffp_vertex ignition_inject::continue_triangle(const ffp_vertex (&t)[3], const float x, const float y, const float z)
+	{
+		using game::normals::vec3, game::normals::dot;
+		const vec3 e1{ t[1].x - t[0].x, t[1].y - t[0].y, t[1].z - t[0].z };
+		const vec3 e2{ t[2].x - t[0].x, t[2].y - t[0].y, t[2].z - t[0].z };
+		const vec3 p{ x - t[0].x, y - t[0].y, z - t[0].z };
+		const float a = dot(e1, e1), b = dot(e1, e2), c = dot(e2, e2), d = dot(p, e1), e = dot(p, e2);
+		const float det = a * c - b * b;
+		float w[3]{ 1.0f, 0.0f, 0.0f };
+		if (det > 1e-3f) {
+			w[1] = (c * d - b * e) / det;
+			w[2] = (a * e - b * d) / det;
+			w[0] = 1.0f - w[1] - w[2];
+		}
+
+		const auto across = [&](const float ffp_vertex::* m) {
+			const auto [low, high] = std::minmax({ t[0].*m, t[1].*m, t[2].*m });
+			return std::clamp(w[0] * (t[0].*m) + w[1] * (t[1].*m) + w[2] * (t[2].*m), low, high);
+		};
+		ffp_vertex out = t[0];
+		out.x = x; out.y = y; out.z = z;
+		out.u = across(&ffp_vertex::u);
+		out.v = across(&ffp_vertex::v);
+
+		float sum = 0.0f;
+		for (auto& f : w) { f = std::max(f, 0.0f); sum += f; }
+		vec3 n{};
+		for (int k = 0; k < 3; ++k) {
+			const float f = w[k] / sum;
+			n = { n.x + t[k].nx * f, n.y + t[k].ny * f, n.z + t[k].nz * f };
+		}
+		if (game::normals::normalize(n)) {
+			out.nx = n.x; out.ny = n.y; out.nz = n.z;
+		}
+		return out;
+	}
+
+	// Whether two triangles wind the same way as seen from the first one's front.
+	bool ignition_inject::same_side(const ffp_vertex (&a)[3], const ffp_vertex (&b)[3])
+	{
+		using game::normals::vec3, game::normals::cross, game::normals::dot;
+		const auto normal = [](const ffp_vertex (&t)[3]) {
+			return cross(vec3{ t[1].x - t[0].x, t[1].y - t[0].y, t[1].z - t[0].z }, vec3{ t[2].x - t[0].x, t[2].y - t[0].y, t[2].z - t[0].z });
+		};
+		return dot(normal(a), normal(b)) >= 0.0f;
+	}
+
 	// Expands one mesh into flat-shaded, per-face-split triangles.
 	//
 	// The face stream is variable stride and can end early on a terminator, so it is walked
@@ -584,7 +633,7 @@ namespace comp
 	// computes world Y as (object.y - vertex.y).
 	bool ignition_inject::extract_geometry(const game::ign_mesh* mesh, std::vector<ffp_vertex>& out,
 	                                       std::vector<mesh_part>& parts,
-	                                       const std::vector<game::normals::vec3>* shared_normals)
+	                                       const game::normals::field::entry* shared)
 	{
 		const auto verts = game::mesh_vertices(mesh);
 		const auto face_base = static_cast<const uint8_t*>(game::mesh_faces(mesh));
@@ -757,8 +806,10 @@ namespace comp
 		if (s_smooth_normals)
 		{
 			std::vector<game::normals::vec3> own;
-			if (!shared_normals || shared_normals->size() != tris.size() * 3)
+			const auto* normals = shared ? &shared->corners : nullptr;
+			if (!normals || normals->size() != tris.size() * 3)
 			{
+				shared = nullptr;
 				std::vector<game::normals::point> corners;
 				corners.reserve(tris.size() * 3);
 				for (const auto& t : tris) {
@@ -767,14 +818,33 @@ namespace comp
 					}
 				}
 				game::normals::weld(corners, s_smooth_cos_threshold, own);
-				shared_normals = &own;
+				normals = &own;
 			}
-			const auto* n = shared_normals->data();
+			const auto* n = normals->data();
 			for (auto& t : tris) {
 				for (auto& v : t.v) {
 					v.nx = n->x; v.ny = n->y; v.nz = n->z;
 					++n;
 				}
+			}
+
+			// Whatever covers a slit beside a triangle looks like the rim of that triangle.
+			const size_t own_count = tris.size();
+			for (size_t i = 0; shared && i < shared->patches.size(); ++i)
+			{
+				const auto& p = shared->patches[i];
+				if (p.beside >= own_count) {
+					continue;
+				}
+				pending_tri t = tris[p.beside];
+				const auto (&b)[3] = tris[p.beside].v;
+				for (int k = 0; k < 3; ++k) {
+					t.v[k] = continue_triangle(b, p.at[k].x, p.at[k].y, p.at[k].z);
+				}
+				if (!same_side(b, t.v)) {
+					std::swap(t.v[1], t.v[2]);
+				}
+				tris.push_back(t);
 			}
 		}
 
@@ -810,11 +880,11 @@ namespace comp
 	{
 		std::vector<ffp_vertex> vertices;
 		std::vector<mesh_part> parts;
-		const auto* shared_normals = m_level_normals.find(mesh);
-		if (!shared_normals) {
-			shared_normals = m_menu_normals.find(mesh);
+		const auto* shared = m_level_normals.find(mesh);
+		if (!shared) {
+			shared = m_menu_normals.find(mesh);
 		}
-		if (!extract_geometry(mesh, vertices, parts, shared_normals)) {
+		if (!extract_geometry(mesh, vertices, parts, shared)) {
 			return false;
 		}
 
@@ -1432,7 +1502,7 @@ namespace comp
 			if (mesh && game::object_is_unrotated(o) && !game::aerial::is(mesh)
 				&& mesh->vertex_count > 0 && mesh->vertex_count <= MAX_SANE_VERTICES
 				&& mesh->face_count > 0 && mesh->face_count <= MAX_SANE_FACES) {
-				pieces.push_back({ mesh, { o->pos_x, o->pos_y, o->pos_z } });
+				pieces.push_back({ mesh, { o->pos_x, o->pos_y, o->pos_z }, game::object_is_ground(o) });
 			}
 		});
 
@@ -1444,7 +1514,8 @@ namespace comp
 			}
 		});
 		if (!known) {
-			shared::common::log("Ignition", std::format("smoothed {} pieces of scenery together", pieces.size()),
+			shared::common::log("Ignition", std::format("smoothed {} pieces of scenery together and closed their gaps with {} triangles",
+				pieces.size(), m_level_normals.patches()),
 				shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
 		}
 	}
@@ -1562,6 +1633,9 @@ namespace comp
 				++m_obj_insane_counts;
 				continue;
 			}
+			if (game::object_is_marker(obj)) {
+				continue;
+			}
 
 			const D3DMATRIX world = build_world(obj);
 			collect_sprites(obj, world);
@@ -1615,7 +1689,7 @@ namespace comp
 			std::vector<game::normals::field::placed> pieces;
 			for (const auto& i : m_menu.instances) {
 				if (i.type == menu_scene::kind::track) {
-					pieces.push_back({ i.mesh, { lroundf(i.world._41), lroundf(i.world._42), lroundf(i.world._43) } });
+					pieces.push_back({ i.mesh, { lroundf(i.world._41), lroundf(i.world._42), lroundf(i.world._43) }, i.ground });
 				}
 			}
 			m_menu_normals.build(pieces, s_smooth_cos_threshold, [](const game::ign_mesh*) {});

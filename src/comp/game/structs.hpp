@@ -89,7 +89,7 @@ namespace comp::game
 		int16_t rot_x;           // +0x18  Euler, 3600 == full turn
 		int16_t rot_y;           // +0x1A
 		int16_t rot_z;           // +0x1C
-		int16_t lod_dist;        // +0x1E
+		int16_t type;            // +0x1E  id from the .PLC; see object_is_ground and object_is_marker
 	};
 	static_assert(offsetof(ign_object, mesh) == 0x04, "object layout drifted");
 	static_assert(offsetof(ign_object, pos_x) == 0x0C, "object layout drifted");
@@ -98,6 +98,12 @@ namespace comp::game
 	inline bool object_is_unrotated(const ign_object* o) {
 		return o->rot_x == 0 && o->rot_y == 0 && o->rot_z == 0;
 	}
+
+	// The level's files number their objects by what they are: up to 99 the track and the land around it,
+	// 200 more of the land and buildings, 250 rotors and the like, others props, moving things, and the
+	// places of effects and sounds. Cars are not in there and have a page of textures of their own.
+	inline bool id_is_track(const int32_t id) { return (id & 0xFFF) < 100; }
+	inline bool id_is_ground(const int32_t id) { return id_is_track(id) || (id & 0xFFF) == 200; }
 
 	// Camera + projection for one viewport. Reached through *(ign_scene**)0x006236A8; the
 	// game swaps this pointer between the menu view and each split-screen race viewport.
