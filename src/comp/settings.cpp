@@ -13,58 +13,64 @@ namespace comp::settings
 		{
 			using enum kind;
 			using enum takes;
-			constexpr const char *PICTURE = "Track and picture", *CARS = "Cars and speed", *FLAT = "HUD and menus", *SOUND = "Sound",
-				*SKY = "Weather", *TESTS = "For finding faults", *PROXY = "Proxy";
-			constexpr const char* STORM = "A thunderstorm where the game has none, as percent of the lap, such as 40-70. Empty: none.";
+			constexpr const char *GRAPHICS = "Graphics", *CARS = "Cars", *HUD = "HUD and menus", *AUDIO = "Audio", *SKY = "Weather",
+				*DEBUG = "Debug", *PROXY = "Proxy";
+			constexpr const char* STORM = "Adds a passing thunderstorm to this track, as a range in percent of the lap, e.g. 40-70. "
+				"Empty for none. Only used when the weather is set to Default.";
 
 			std::array<option, COUNT> o{ {
-				{ "Ignition", "WholeTrack", PICTURE, "Whole track", "Draws all of the track at all times, not only what the game would show from here.", toggle, at_once, 1 },
-				{ "Ignition", "MergeTrack", PICTURE, "Merge the track", "Joins pieces of the track that look alike, which saves most of the draw calls. Pieces a mod "
-				  "replaces stay on their own. Turn it off to capture single pieces. Needs Whole track.", toggle, at_once, 1 },
-				{ "Ignition", "ReplaceProps", PICTURE, "Replace things beside the track", "Trees, palms, cones, lamps and the like from an installed mod.", toggle, at_once, 1 },
-				{ "Ignition", "SmoothNormals", PICTURE, "Smooth shading", "Shares normals between faces and closes the slits between pieces of the track.", toggle, next_race, 1 },
-				{ "Ignition", "SmoothAngleDegrees", PICTURE, "Sharp above", "Edges that bend by more than this stay sharp.", number, next_race, 60, 0, 180, "%.0f degrees" },
-				{ "Ignition", "FovScale", PICTURE, "Focal length", "1 is the game's own view. Less shows more to the sides.", number, at_once, 1, 0.5f, 2, "%.2f" },
+				{ "Ignition", "WholeTrack", GRAPHICS, "Disable culling", "Always renders the entire track instead of only what the camera sees.", toggle, at_once, 1 },
+				{ "Ignition", "MergeTrack", GRAPHICS, "Merge draw calls", "Batches static track geometry that shares a texture. Meshes replaced by a mod are "
+				  "never merged. Turn this off to capture individual track meshes.", toggle, at_once, 1 },
+				{ "Ignition", "ReplaceProps", GRAPHICS, "Prop replacements", "Uses the installed mod's trees, cacti, cones, street lights and other props.", toggle, at_once, 1 },
+				{ "Ignition", "SmoothNormals", GRAPHICS, "Smooth normals", "Generates vertex normals and closes gaps between track pieces.", toggle, next_race, 1 },
+				{ "Ignition", "SmoothAngleDegrees", GRAPHICS, "Crease angle", "Edges sharper than this angle keep hard shading.", number, next_race, 60, 0, 180, "%.0f degrees" },
+				{ "Ignition", "FovScale", GRAPHICS, "FOV scale", "1 is the original field of view. Lower values widen it.", number, at_once, 1, 0.5f, 2, "%.2f" },
+				{ "Ignition", "RenderRateMultiplier", GRAPHICS, "Frame rate multiplier", "Multiplies the original 36 fps limit. Game speed is not affected.", number, at_once, 2, 1, 6, "%.1fx" },
 
-				{ "Ignition", "GroundLift", CARS, "Lift cars out of the road", "The game leaves wheels inside the road on slopes.", toggle, at_once, 1 },
-				{ "Ignition", "BodyLeanLimit", CARS, "Body lean", "How far a body may lean against its wheels. 0: as far as in the game.", number, at_once, 2, 0, 35, "%.1f degrees" },
-				{ "Ignition", "RenderRateMultiplier", CARS, "Frame rate limit", "Times the game's 36 frames a second. The speed of the game stays the same.", number, at_once, 2, 1, 6, "%.1f x 36" },
+				{ "Ignition", "GroundLift", CARS, "Fix sunken wheels", "Stops wheels from sinking into the road on slopes.", toggle, at_once, 1 },
+				{ "Ignition", "BodyLeanLimit", CARS, "Body roll limit", "Limits how far the car body leans, so the tyres don't clip through it. 0 uses the original behaviour.", number, at_once, 2, 0, 35, "%.1f degrees" },
 
-				{ "Ignition", "CorrectAspect", FLAT, "Correct aspect ratio", "Keeps the 2D at 4:3 and fills the rest of a wide screen with the 3D view.", toggle, at_once, 1 },
-				{ "Ignition", "HudCorners", FLAT, "HUD in the corners", "Needs Correct aspect ratio.", toggle, at_once, 1 },
-				{ "Ignition", "SmoothUI", FLAT, "Smooth the 2D", "The HUD and the menus are 640 by 400 pixels. Soft blends them, Sharp follows their edges.", whole, at_once, 2, 0, 2, "%.0f",
-				  "Off\0Soft\0Sharp\0" },
-				{ "Ignition", "HdrLayer", FLAT, "HDR behind the 2D", "Lets the picture keep its full brightness range where textures are marked as UI in Remix.", toggle, restart, 1 },
-				{ "Ignition", "MenuScene", FLAT, "3D scene behind the menu", "In place of the game's recording.", toggle, at_once, 1 },
+				{ "Ignition", "CorrectAspect", HUD, "Correct aspect ratio", "Keeps the HUD and menus at 4:3 and extends the 3D view to the full screen.", toggle, at_once, 1 },
+				{ "Ignition", "HudCorners", HUD, "Widescreen HUD", "Moves the race HUD to the corners of the screen. Requires Correct aspect ratio.", toggle, at_once, 1 },
+				{ "Ignition", "SmoothUI", HUD, "HUD filtering", "Smooths the low-resolution HUD and menus instead of showing sharp pixels.", toggle, at_once, 0 },
+				{ "Ignition", "HdrLayer", HUD, "HDR fix", "Keeps the full HDR range when the HUD texture is tagged as UI in Remix.", toggle, restart, 1 },
+				{ "Ignition", "MenuScene", HUD, "Path traced menu", "Replaces the pre-recorded menu background with a real 3D scene.", toggle, at_once, 1 },
 
-				{ "Ignition", "SteadySound", SOUND, "Steady sound", "Refills the sound buffer from a thread of its own.", toggle, restart, 1 },
-				{ "Ignition", "Music", SOUND, "Music from files", "Plays MUSIC\\Track02.ogg to Track08.ogg in place of the CD.", toggle, restart, 1 },
-				{ "Ignition", "MusicVolume", SOUND, "Music volume", "", number, at_once, 100, 0, 100, "%.0f" },
+				{ "Ignition", "SteadySound", AUDIO, "Fix audio stutter", "", toggle, restart, 1 },
+				{ "Ignition", "Music", AUDIO, "Music", "Plays the soundtrack from the MUSIC folder instead of a CD.", toggle, restart, 1 },
+				{ "Ignition", "MusicVolume", AUDIO, "Music volume", "", number, at_once, 100, 0, 100, "%.0f" },
 
-				{ "Weather", "Enabled", SKY, "Weather", "Lets the sky of Remix Plus follow the game.", toggle, at_once, 1 },
-				{ "Weather", "FadeSeconds", SKY, "Change takes", "How long the weather takes to change during a race.", number, at_once, 6, 0, 30, "%.0f seconds" },
-				{ "Weather", "Storm_usa", SKY, "Storm, USA", STORM, text, at_once, 0 },
-				{ "Weather", "Storm_caribbean", SKY, "Storm, Caribbean", STORM, text, at_once, 0 },
-				{ "Weather", "Storm_brazil", SKY, "Storm, Brazil", STORM, text, at_once, 0 },
-				{ "Weather", "Storm_iceland", SKY, "Storm, Iceland", STORM, text, at_once, 0 },
-				{ "Weather", "Storm_japan", SKY, "Storm, Japan", STORM, text, at_once, 0 },
+				{ "Weather", "Enabled", SKY, "Dynamic weather", "Controls the Remix Plus sky from the game.", toggle, at_once, 1 },
+				{ "Weather", "SelectScreen", SKY, "Selection screens", "Adds screens for time of day and weather to the game's menu before a race.", toggle, at_once, 1 },
+				{ "Weather", "TimeOfDay", SKY, "Time of day", "The selection screen resets this to Day.", whole, at_once, 0, 0, 2, "%.0f", "Day\0Sunset\0Night\0" },
+				{ "Weather", "RaceWeather", SKY, "Race weather", "The selection screen resets this to Default, the track's own weather.", whole, at_once, 0, 0, 3, "%.0f",
+				  "Default\0Clear\0Fog\0Storm\0" },
+				{ "Weather", "Headlights", SKY, "Headlights", "Car headlights at night and when fog or storm is selected.", toggle, at_once, 1 },
+				{ "Weather", "NightBrightness", SKY, "Night brightness", "Brightness of moon, stars and night sky. Each step doubles it.", number, at_once, 9, 0, 12, "%.1f stops" },
+				{ "Weather", "FadeSeconds", SKY, "Transition time", "How long weather changes take during a race.", number, at_once, 6, 0, 30, "%.0f seconds" },
+				{ "Weather", "Storm_usa", SKY, "Passing storm: USA", STORM, text, at_once, 0 },
+				{ "Weather", "Storm_caribbean", SKY, "Passing storm: Caribbean", STORM, text, at_once, 0 },
+				{ "Weather", "Storm_brazil", SKY, "Passing storm: Brazil", STORM, text, at_once, 0 },
+				{ "Weather", "Storm_iceland", SKY, "Passing storm: Iceland", STORM, text, at_once, 0 },
+				{ "Weather", "Storm_japan", SKY, "Passing storm: Japan", STORM, text, at_once, 0 },
 
-				{ "Ignition", "SuppressWorldRaster", TESTS, "Leave out the game's own 3D", "It would cover the traced picture.", toggle, at_once, 1 },
-				{ "Ignition", "SuppressGameRaster", TESTS, "Leave out all of the game's drawing", "", toggle, at_once, 0 },
-				{ "Ignition", "KeepGameUI", TESTS, "... but keep the 2D", "", toggle, at_once, 1 },
-				{ "Ignition", "SuppressGameBlit", TESTS, "Leave out the game's copy to the screen", "", toggle, at_once, 0 },
-				{ "Ignition", "DumpTextures", TESTS, "Write out texture pages", "The first few of the next level, to rtx_comp/texdump.", toggle, next_race, 0 },
-				{ "Ignition", "LogAnimation", TESTS, "Log moving textures", "", toggle, at_once, 0 },
+				{ "Ignition", "SuppressWorldRaster", DEBUG, "Hide original 3D rendering", "The original renderer would draw over the path traced image.", toggle, at_once, 1 },
+				{ "Ignition", "SuppressGameRaster", DEBUG, "Hide all original rendering", "", toggle, at_once, 0 },
+				{ "Ignition", "KeepGameUI", DEBUG, "Keep the HUD visible", "For Hide all original rendering.", toggle, at_once, 1 },
+				{ "Ignition", "SuppressGameBlit", DEBUG, "Skip the final blit", "", toggle, at_once, 0 },
+				{ "Ignition", "DumpTextures", DEBUG, "Dump texture pages", "Writes the first texture pages of the next track to rtx_comp/texdump.", toggle, next_race, 0 },
+				{ "Ignition", "LogAnimation", DEBUG, "Log texture animation", "", toggle, at_once, 0 },
 
 				{ "Remix", "Enabled", PROXY, "Load Remix", "", toggle, restart, 1 },
-				{ "Remix", "DLLName", PROXY, "Remix file", "", text, restart, 0 },
-				{ "Chain", "PreLoad", PROXY, "Load before", "Other files to load, with ; between them.", text, restart, 0 },
-				{ "Chain", "PostLoad", PROXY, "Load after", "Other files to load, with ; between them.", text, restart, 0 },
-				{ "FFP", "Enabled", PROXY, "Convert shaders", "Ignition has none.", toggle, restart, 0 },
-				{ "FFP", "AlbedoStage", PROXY, "Texture stage", "For Convert shaders.", whole, restart, 0, 0, 7 },
-				{ "Skinning", "Enabled", PROXY, "Skinning", "Ignition has none.", toggle, restart, 0 },
-				{ "Diagnostics", "Enabled", PROXY, "Diagnostics", "Adds what the Diagnostics tab needs.", toggle, restart, 1 },
-				{ "Diagnostics", "AutoCapture", PROXY, "Capture on its own", "Logs a few frames some time after the start.", toggle, restart, 0 },
+				{ "Remix", "DLLName", PROXY, "Remix DLL", "", text, restart, 0 },
+				{ "Chain", "PreLoad", PROXY, "Preload DLLs", "Loaded before Remix, separated by semicolons.", text, restart, 0 },
+				{ "Chain", "PostLoad", PROXY, "Postload DLLs", "Loaded after Remix, separated by semicolons.", text, restart, 0 },
+				{ "FFP", "Enabled", PROXY, "FFP conversion", "Not needed for Ignition.", toggle, restart, 0 },
+				{ "FFP", "AlbedoStage", PROXY, "Albedo stage", "For FFP conversion.", whole, restart, 0, 0, 7 },
+				{ "Skinning", "Enabled", PROXY, "Skinning", "Not needed for Ignition.", toggle, restart, 0 },
+				{ "Diagnostics", "Enabled", PROXY, "Diagnostics", "Enables the Diagnostics tab.", toggle, restart, 1 },
+				{ "Diagnostics", "AutoCapture", PROXY, "Automatic diagnostic capture", "Logs a few frames shortly after startup.", toggle, restart, 0 },
 			} };
 			o[remix_dll].standard_text = "d3d9_remix.dll";
 			o[storm_caribbean].standard_text = "60-85";

@@ -13,7 +13,9 @@ namespace comp::game::weather
 {
 	constexpr uint32_t ADDR_g_level = 0x0053A1E4u;
 	constexpr uint32_t ADDR_g_weather = 0x0053A9C4u;             // what this level has, see kind
-	constexpr uint32_t ADDR_g_inside = 0x0053A150u;              // the first player is where the weather is
+	constexpr uint32_t ADDR_g_inside = 0x0053A150u;              // whether each of the two players is where the weather is
+	constexpr uint32_t ADDR_FindWeather = 0x004336F0u;           // sets that for one of them:
+	constexpr uint32_t ADDR_g_player = 0x0050F7E0u;
 	constexpr uint32_t ADDR_g_cars = 0x005C222Cu;
 	constexpr uint32_t CAR_SIZE = 0x4858u, CAR_LAP_POINT = 0x368u;
 	constexpr uint32_t ADDR_g_lapPoints = 0x0050FA18u;

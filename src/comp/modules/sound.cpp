@@ -102,7 +102,7 @@ namespace comp::sound
 			if (!present || s_mci_send_string("status cdaudio number of tracks", tracks, sizeof(tracks), nullptr) != 0 || atoi(tracks) < 2)
 			{
 				no_cd = true;
-				shared::common::log("IgnSound", "no music CD - the game no longer restarts its sound to look for one",
+				shared::common::log("IgnSound", "no music CD, periodic CD check disabled",
 					shared::common::LOG_TYPE::LOG_TYPE_GREEN, true);
 				return 1;
 			}
@@ -129,14 +129,14 @@ namespace comp::sound
 		if (!open::install() || !close::install() || !pump::install() || !silence::install() || !play::install()
 			|| !unload_sample::install() || !load_set::install() || !load_bank::install())
 		{
-			shared::common::log("IgnSound", "failed to hook the mixer - it stays on the main thread",
+			shared::common::log("IgnSound", "failed to hook the mixer, audio stutter fix disabled",
 				shared::common::LOG_TYPE::LOG_TYPE_ERROR, true);
 			return;
 		}
 		if (const auto thread = CreateThread(nullptr, 0, pump_thread, nullptr, 0, nullptr)) {
 			SetThreadPriority(thread, THREAD_PRIORITY_TIME_CRITICAL);
 			CloseHandle(thread);
-			shared::common::log("IgnSound", "the mixer runs on its own thread", shared::common::LOG_TYPE::LOG_TYPE_GREEN, true);
+			shared::common::log("IgnSound", "audio mixer moved to its own thread", shared::common::LOG_TYPE::LOG_TYPE_GREEN, true);
 		}
 	}
 }

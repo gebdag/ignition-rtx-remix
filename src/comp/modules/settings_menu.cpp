@@ -30,7 +30,7 @@ namespace comp::settings_menu
 			case remix_dll: return !on(remix);
 			case albedo_stage: return !on(ffp);
 			case auto_capture: return !on(diagnostics);
-			default: return id >= weather_fade && id <= storm_japan && !on(weather);
+			default: return id > weather && id <= storm_japan && !on(weather);
 			}
 		}
 
@@ -124,7 +124,7 @@ namespace comp::settings_menu
 				if (*o.help) {
 					ImGui::TextUnformatted(o.help);
 				}
-				ImGui::TextDisabled("[%s] %s, normally %s. Right-click to go back to that.", o.section, o.key, standard_of(o).c_str());
+				ImGui::TextDisabled("[%s] %s, default: %s. Right-click to reset.", o.section, o.key, standard_of(o).c_str());
 				ImGui::PopTextWrapPos();
 				ImGui::EndTooltip();
 			}
@@ -152,16 +152,16 @@ namespace comp::settings_menu
 			ImGui::TableNextColumn();
 			ImGui::AlignTextToFramePadding();
 			if (is_storm(id) && !is_stretch(o.words)) {
-				ImGui::TextColored(WRONG, "such as 40-70");
+				ImGui::TextColored(WRONG, "e.g. 40-70");
 			}
 			else if (o.waits_for_restart()) {
-				ImGui::TextColored(LATER, "after a restart");
+				ImGui::TextColored(LATER, "restart required");
 			}
 			else if (o.effect == settings::takes::restart) {
-				ImGui::TextDisabled("needs a restart");
+				ImGui::TextDisabled("requires restart");
 			}
 			else if (o.effect == settings::takes::next_race) {
-				ImGui::TextDisabled("from the next race");
+				ImGui::TextDisabled("next race");
 			}
 			ImGui::PopID();
 		}
@@ -189,7 +189,7 @@ namespace comp::settings_menu
 	{
 		const auto at = reinterpret_cast<void*>(game::rebase(game::ADDR_ReadKeyboard));
 		if (MH_CreateHook(at, hk_read_keyboard, reinterpret_cast<void**>(&s_read_keyboard)) != MH_OK) {
-			shared::common::log("IgnMenu", "failed to hook the keyboard - the game hears what is typed into the menu",
+			shared::common::log("IgnMenu", "failed to hook the keyboard, typing in the menu will also reach the game",
 				shared::common::LOG_TYPE::LOG_TYPE_WARN, true);
 		}
 	}
@@ -198,13 +198,13 @@ namespace comp::settings_menu
 	{
 		const auto options = settings::all();
 		if (std::ranges::any_of(options, &settings::option::waits_for_restart)) {
-			ImGui::TextColored(LATER, "Some changes show after the game was started again.");
+			ImGui::TextColored(LATER, "Restart the game to apply all changes.");
 		}
 		else {
-			ImGui::TextDisabled("Changes are kept in remix-comp-proxy.ini. Point at a line to read more.");
+			ImGui::TextDisabled("Settings are saved to remix-comp-proxy.ini. Hover for details, right-click to reset.");
 		}
 		if (s_not_written) {
-			ImGui::TextColored(WRONG, "remix-comp-proxy.ini cannot be written. Changes last until the game is closed.");
+			ImGui::TextColored(WRONG, "Could not write remix-comp-proxy.ini. Changes will be lost when the game closes.");
 		}
 		ImGui::Spacing();
 
@@ -231,13 +231,13 @@ namespace comp::settings_menu
 		}
 
 		ImGui::Spacing();
-		if (ImGui::Button("Put everything back to normal")) {
+		if (ImGui::Button("Reset all settings")) {
 			ImGui::OpenPopup("back");
 		}
 		if (ImGui::BeginPopup("back"))
 		{
-			ImGui::TextUnformatted("All options, also those further down?");
-			if (ImGui::Button("Yes"))
+			ImGui::TextUnformatted("Reset every setting to its default?");
+			if (ImGui::Button("Reset"))
 			{
 				for (auto& o : options) {
 					settings::restore(o);
@@ -245,7 +245,7 @@ namespace comp::settings_menu
 				ImGui::CloseCurrentPopup();
 			}
 			ImGui::SameLine();
-			if (ImGui::Button("No")) {
+			if (ImGui::Button("Cancel")) {
 				ImGui::CloseCurrentPopup();
 			}
 			ImGui::EndPopup();

@@ -48,7 +48,7 @@ namespace comp::weather
 			const auto init = module ? reinterpret_cast<init_fn>(GetProcAddress(module, "remixapi_InitializeLibrary")) : nullptr;
 			if (!init) {
 				tries = TRIES;
-				say("no Remix API here, so the sky does not follow the game", shared::common::LOG_TYPE::LOG_TYPE_WARN);
+				say("Remix API not available, dynamic weather disabled", shared::common::LOG_TYPE::LOG_TYPE_WARN);
 				return false;
 			}
 
@@ -58,7 +58,7 @@ namespace comp::weather
 			if (const int error = init(&info, table); error != 0)
 			{
 				if (tries == TRIES) {
-					say(std::format("the Remix API answers {}{}", error, error == 11 ? ": set exposeRemixApi = True in .trex/bridge.conf" : ""),
+					say(std::format("Remix API initialization failed with error {}{}", error, error == 11 ? ": set exposeRemixApi = True in .trex/bridge.conf" : ""),
 						shared::common::LOG_TYPE::LOG_TYPE_WARN);
 				}
 				return false;
@@ -67,12 +67,14 @@ namespace comp::weather
 			if (!std::ranges::all_of(FILLED, filled) || std::ranges::any_of(EMPTY, filled))
 			{
 				tries = TRIES;
-				say("this Remix has no weather to set", shared::common::LOG_TYPE::LOG_TYPE_WARN);
+				say("this version of Remix has no weather system, dynamic weather disabled", shared::common::LOG_TYPE::LOG_TYPE_WARN);
 				return false;
 			}
 			set_config = reinterpret_cast<set_fn>(table[SET_CONFIG]);
 			set_game_value = reinterpret_cast<set_fn>(table[SET_GAME_VALUE]);
-			say("connected to Remix", shared::common::LOG_TYPE::LOG_TYPE_GREEN);
+			// Remix keeps a light that is switched off, which would leave the headlights on after a change of the weather.
+			set_config("rtx.suppressLightKeeping", "True");
+			say("connected to the Remix API", shared::common::LOG_TYPE::LOG_TYPE_GREEN);
 			return true;
 		}
 
@@ -108,10 +110,17 @@ namespace comp::weather
 		bool underway = false;
 		float rain_share = 0.0f;
 
+		// Levels where the game makes the rain or snow itself.
+		bool game_has_drops()
+		{
+			const auto kind = game::weather::of_level();
+			return kind == game::weather::kind::rain || kind == game::weather::kind::snow;
+		}
+
 		void race_begins()
 		{
 			underway = false;
-			rain_share = 0.0f;
+			rain_share = chosen_sky() == sky::storm && !game_has_drops() ? 1.0f : 0.0f;
 		}
 
 		// Whether the first player drives through a stretch that the ini gives a storm. Not in Canada or Austria: the game uses the
@@ -120,9 +129,11 @@ namespace comp::weather
 		{
 			namespace wx = game::weather;
 			const int32_t level = wx::level();
-			const auto kind = wx::of_level();
-			if (level < 0 || kind == wx::kind::rain || kind == wx::kind::snow) {
+			if (level < 0 || game_has_drops()) {
 				return false;
+			}
+			if (chosen_sky() != sky::standard) {
+				return chosen_sky() == sky::storm;
 			}
 			const auto& s = storm(level);
 			const float at = wx::lap_fraction();
@@ -161,12 +172,24 @@ namespace comp::weather
 			if (menu) {
 				return "menu," + name;
 			}
+			const auto kind = wx::of_level();
+			switch (chosen_sky())
+			{
+			case sky::clear:
+				return std::format("{}_clear,clear,{}", name, name);
+			case sky::fog:
+				return std::format("{}_fog,fog,{}", name, name);
+			case sky::storm:
+				bolts = kind == wx::kind::rain;
+				return kind == wx::kind::snow ? std::format("{}_snow,snow,{}", name, name) : std::format("{}_storm,storm,{}", name, name);
+			default:
+				break;
+			}
 			if (!underway) {
 				return name;
 			}
 			if (in_games_own())
 			{
-				const auto kind = wx::of_level();
 				bolts = kind == wx::kind::rain;
 				const char* what = bolts ? "storm" : kind == wx::kind::snow ? "snow" : "wind";
 				return std::format("{}_{},{},{}", name, what, what, name);
@@ -181,7 +204,7 @@ namespace comp::weather
 		{
 			const int error = set_config(key, value.c_str());
 			if (error) {
-				say(std::format("Remix refuses {} = \"{}\": {}", key, value, error), shared::common::LOG_TYPE::LOG_TYPE_WARN);
+				say(std::format("failed to set {} = \"{}\", error {}", key, value, error), shared::common::LOG_TYPE::LOG_TYPE_WARN);
 			}
 			return error == 0;
 		}
@@ -198,7 +221,7 @@ namespace comp::weather
 				{
 					if (name != m_to) {
 						set(WEATHER, name);
-						say(std::format("weather is now \"{}\"", name), shared::common::LOG_TYPE::LOG_TYPE_DEFAULT);
+						say(std::format("weather: \"{}\"", name), shared::common::LOG_TYPE::LOG_TYPE_DEFAULT);
 						m_to = name;
 					}
 					blend(1.0f);
@@ -214,7 +237,7 @@ namespace comp::weather
 						set(OUTGOING, m_from);
 						blend(0.0f);
 						set(WEATHER, m_to);
-						say(std::format("weather turns to \"{}\"", m_to), shared::common::LOG_TYPE::LOG_TYPE_DEFAULT);
+						say(std::format("weather changing to \"{}\"", m_to), shared::common::LOG_TYPE::LOG_TYPE_DEFAULT);
 					}
 					else if (name == m_from)
 					{
@@ -222,7 +245,7 @@ namespace comp::weather
 						set(OUTGOING, m_from);
 						set(WEATHER, m_to);
 						blend(1.0f - m_share);
-						say(std::format("weather turns back to \"{}\"", m_to), shared::common::LOG_TYPE::LOG_TYPE_DEFAULT);
+						say(std::format("weather changing back to \"{}\"", m_to), shared::common::LOG_TYPE::LOG_TYPE_DEFAULT);
 					}
 				}
 				if (m_share < 1.0f) {
@@ -246,7 +269,45 @@ namespace comp::weather
 			std::string m_from, m_to = "-";
 			float m_share = -1.0f;                 // of the way to m_to
 		};
-		transition sky;
+		transition shown;
+
+		// The time of day, on top of whatever weather is shown: Remix's values for what a game knows of its sky. They hide the
+		// player's own settings and give them back once they are gone.
+		void show_time(const daytime time)
+		{
+			static std::string last;
+			std::string now;
+			if (time == daytime::sunset) {
+				now = "sunElevation=12;sunRotation=140;sunIntensity=1;sunIlluminance=1.4,0.8,0.42;skyIndirectRadianceScale=1.5";
+			}
+			else if (time == daytime::night) {
+				// A full moon in one place: the real one follows the calendar, and may not be up.
+				now = std::format("sunElevation=-30;realMoonEnabled=False;moon0.enabled=True;moon0.elevation=50;moon0.rotation=200;moon0.phase=0.5;"
+					"moon0.angularDiameter=1.5;moon0.color=0.5,0.75,1.4;nightGainStops={:.2f}", settings::value(settings::night_brightness));
+			}
+			if (now != last)
+			{
+				set("rtx.weather.gameSky", "True");
+				set_game_value("__sky.settings", now.c_str());
+				say(std::format("time of day: {}", time == daytime::day ? "day" : time == daytime::sunset ? "sunset" : "night"), shared::common::LOG_TYPE::LOG_TYPE_DEFAULT);
+				last = now;
+			}
+		}
+
+		using find_weather = void(__cdecl*)();
+		find_weather o_find_weather = nullptr;
+
+		// The game looks up whether a player is where the level has its weather. A chosen storm has it all round the lap, clear
+		// sky and fog have none.
+		void __cdecl hk_find_weather()
+		{
+			o_find_weather();
+			const auto now = chosen_sky();
+			const auto player = game::weather::value<int32_t>(game::weather::ADDR_g_player);
+			if (now != sky::standard && player >= 0 && player < 2 && game::weather::of_level() != game::weather::kind::none) {
+				reinterpret_cast<int32_t*>(game::rebase(game::weather::ADDR_g_inside))[player] = now == sky::storm ? 1 : 0;
+			}
+		}
 
 		class stopwatch
 		{
@@ -263,12 +324,35 @@ namespace comp::weather
 		};
 	}
 
+	daytime chosen_time()
+	{
+		return enabled() ? static_cast<daytime>(static_cast<int>(settings::value(settings::time_of_day))) : daytime::day;
+	}
+
+	sky chosen_sky()
+	{
+		return enabled() ? static_cast<sky>(static_cast<int>(settings::value(settings::race_weather))) : sky::standard;
+	}
+
+	bool dark()
+	{
+		return chosen_time() == daytime::night || chosen_sky() == sky::fog || chosen_sky() == sky::storm;
+	}
+
+	void install()
+	{
+		if (MH_CreateHook(reinterpret_cast<void*>(game::rebase(game::weather::ADDR_FindWeather)), hk_find_weather,
+			reinterpret_cast<void**>(&o_find_weather)) != MH_OK) {
+			say("failed to hook the game's weather, it will only show in its original places", shared::common::LOG_TYPE::LOG_TYPE_WARN);
+		}
+	}
+
 	float own_rain()
 	{
 		constexpr float SECONDS = 3.0f;           // from the first drops to all of them
 		static stopwatch watch;
 		const float step = watch.lap() / SECONDS;
-		rain_share = std::clamp(rain_share + (enabled() && underway && in_own_storm() ? step : -step), 0.0f, 1.0f);
+		rain_share = std::clamp(rain_share + (enabled() && (underway || chosen_sky() == sky::storm) && in_own_storm() ? step : -step), 0.0f, 1.0f);
 		return rain_share;
 	}
 
@@ -278,7 +362,8 @@ namespace comp::weather
 		if (enabled() && set_config)
 		{
 			bool bolts = false;
-			sky.show(names(false, bolts), true, 0.0f);
+			shown.show(names(false, bolts), true, 0.0f);
+			show_time(chosen_time());
 		}
 	}
 
@@ -290,7 +375,8 @@ namespace comp::weather
 		{
 			// Switched off in the menu: Remix would keep the last weather.
 			if (std::exchange(showing, false)) {
-				sky.show("", true, 0.0f);
+				shown.show("", true, 0.0f);
+				show_time(daytime::day);
 				last_place = -1;
 			}
 			return;
@@ -310,7 +396,8 @@ namespace comp::weather
 		}
 		bool bolts = false;
 		showing = true;
-		sky.show(names(menu, bolts), moved, seconds);
+		shown.show(names(menu, bolts), moved, seconds);
+		show_time(menu ? daytime::day : chosen_time());
 
 		// Where the game has lightning of its own the sky flashes with it, elsewhere as often as the preset says.
 		static int from_game = -1;

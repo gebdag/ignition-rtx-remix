@@ -78,7 +78,7 @@ namespace comp
 	{
 		static const auto names = [] {
 			auto found = game::remix_hash::named_in(std::filesystem::path(shared::globals::root_path) / "rtx-remix" / "mods");
-			shared::common::log("Ignition", std::format("the installed mods name {} meshes", found.size()),
+			shared::common::log("Ignition", std::format("installed mods replace {} meshes", found.size()),
 				shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
 			return found;
 		}();
@@ -269,7 +269,7 @@ namespace comp
 
 		// It takes a moment until every moving texture has moved, and nobody needs to read about all of it.
 		if (m_batch_builds == 1 || m_batch_builds == 20 || m_batch_builds % 200 == 0) {
-			shared::common::log("Ignition", std::format("joined {} pieces of track: {} draws became {}, {} more have moving textures, {} are left for mods (time {})",
+			shared::common::log("Ignition", std::format("merged {} track meshes: {} draw calls reduced to {}, {} not merged because of animated textures, {} because of mods (update {})",
 				pieces.size(), parts, m_batches.size(), moving, kept, m_batch_builds), shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
 		}
 	}

@@ -15,7 +15,7 @@ namespace comp::ui_layer
 	void on_update_texture(IDirect3DBaseTexture9* to);
 	void on_device_reset();
 
-	// While it lives, a draw of that texture is smoothed as SmoothUI says.
+	// While this exists, draws of that texture are filtered if SmoothUI is on.
 	class smoothing
 	{
 	public:

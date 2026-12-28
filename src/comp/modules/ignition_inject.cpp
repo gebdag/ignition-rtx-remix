@@ -2,10 +2,12 @@
 
 #include "ignition_inject.hpp"
 #include "../game/aerial.hpp"
+#include "../game/headlights.hpp"
 #include "../game/props.hpp"
 #include "../game/weather.hpp"
 #include "../game/wheels.hpp"
 #include "weather.hpp"
+#include "weather_select.hpp"
 #include "overlay.hpp"
 #include "screen_fit.hpp"
 #include "comp/game/outline.hpp"
@@ -573,6 +575,7 @@ namespace comp
 		m_sprite_buffer_verts = 0;
 
 		if (m_white_texture) { m_white_texture->Release(); m_white_texture = nullptr; }
+		if (m_glow_texture) { m_glow_texture->Release(); m_glow_texture = nullptr; }
 		if (m_vertex_decl) { m_vertex_decl->Release(); m_vertex_decl = nullptr; }
 	}
 
@@ -1577,10 +1580,10 @@ namespace comp
 			}
 		});
 		if (!known) {
-			shared::common::log("Ignition", std::format("smoothed {} pieces of scenery together and closed their gaps with {} triangles",
+			shared::common::log("Ignition", std::format("smoothed normals of {} track meshes, filled gaps with {} triangles",
 				pieces.size(), m_level_normals.patches()),
 				shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
-			shared::common::log("Ignition", std::format("{} pieces of this level have things to replace, {} in all", with_props, props),
+			shared::common::log("Ignition", std::format("{} track meshes have prop replacements, {} props in total", with_props, props),
 				shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
 		}
 	}
@@ -1595,7 +1598,7 @@ namespace comp
 			for (std::filesystem::directory_iterator i(mods, error), end; !error && i != end; i.increment(error))
 			{
 				if (f.open(i->path() / "props.bin")) {
-					shared::common::log("Ignition", std::format("{} kinds of things to replace in {} pieces of track", f.assets(), f.size()),
+					shared::common::log("Ignition", std::format("loaded {} prop types for {} track meshes", f.assets(), f.size()),
 						shared::common::LOG_TYPE::LOG_TYPE_GREEN, true);
 					break;
 				}
@@ -1838,6 +1841,7 @@ namespace comp
 			if (geo && geo->triangle_count) {
 				m_queue.push_back({ geo, world, obj->tex_page, !game::object_is_unrotated(obj), drops });
 				m_queue.back().steering = steering;
+				m_queue.back().car = game::headlights::car_of(obj);
 				if (may_merge(obj)) {
 					m_queue.back().piece = obj;
 					geo->track = true;
@@ -2005,7 +2009,7 @@ namespace comp
 			{
 				if (file.open(i->path() / "outlines.bin"))
 				{
-					shared::common::log("Ignition", std::format("outlines of {} replacement cars for the menu", file.size()),
+					shared::common::log("Ignition", std::format("loaded menu outlines for {} replacement cars", file.size()),
 						shared::common::LOG_TYPE::LOG_TYPE_GREEN, true);
 					break;
 				}
@@ -2267,6 +2271,7 @@ namespace comp
 	void ignition_inject::on_present()
 	{
 		++m_presents;
+		weather_select::update();
 
 		// The game's logic runs at a fixed 36 Hz (0x004116A0 divides elapsed milliseconds by
 		// 27.7778), but rendering is called once per main-loop iteration and nothing gates it.
@@ -2606,6 +2611,110 @@ namespace comp
 		}
 	}
 
+	// Two spot lights in front of every car. Remix turns the lights of Direct3D 9 into its own. Returns how many there are.
+	DWORD ignition_inject::set_headlights(IDirect3DDevice9* dev)
+	{
+		constexpr float RANGE = 1500.0f, OUTER = 1.25f, INNER = 0.35f, DOWN = 0.06f;
+		m_lamp_quads.clear();
+		if (m_menu_shown || !comp::weather::dark() || !settings::on(settings::headlights)) {
+			return 0;
+		}
+
+		DWORD count = 0;
+		for (const auto& inst : m_queue)
+		{
+			const auto* car = game::headlights::type_of(inst.car);
+			if (!car) {
+				continue;
+			}
+			const auto& w = inst.world;
+			for (const float side : { -1.0f, 1.0f })
+			{
+				for (const auto* lamp : { &car->front, &car->rear })
+				{
+					const float x = lamp->x, y = lamp->y + (cars_replaced() ? car->up : 0.0f), z = lamp->z * side + car->middle;
+					const D3DVECTOR centre{ x * w._11 + y * w._21 + z * w._31 + w._41, x * w._12 + y * w._22 + z * w._32 + w._42,
+						x * w._13 + y * w._23 + z * w._33 + w._43 };
+					const bool front = lamp == &car->front;
+					m_lamp_quads.push_back({ centre, { w._11, w._12, w._13 }, { w._21, w._22, w._23 }, { w._31, w._32, w._33 },
+						lamp->half_width, lamp->half_height, front });
+					if (!front) {
+						continue;
+					}
+
+					D3DLIGHT9 light{};
+					light.Type = D3DLIGHT_SPOT;
+					light.Diffuse = { 1.0f, 0.93f, 0.78f, 1.0f };
+					light.Position = { centre.x + w._11 * 1.5f, centre.y + w._12 * 1.5f, centre.z + w._13 * 1.5f };
+					light.Direction = { w._11 - w._21 * DOWN, w._12 - w._22 * DOWN, w._13 - w._23 * DOWN };
+					light.Range = RANGE;
+					light.Falloff = 1.0f;
+					light.Attenuation0 = 1.0f;
+					light.Theta = INNER;
+					light.Phi = OUTER;
+					if (SUCCEEDED(dev->SetLight(count, &light)) && SUCCEEDED(dev->LightEnable(count, TRUE))) {
+						++count;
+					}
+				}
+			}
+		}
+		return count;
+	}
+
+	// The lamps themselves: quads that add their colour, which Remix takes for something that glows.
+	void ignition_inject::draw_lamps(IDirect3DDevice9* dev)
+	{
+		if (m_lamp_quads.empty()) {
+			return;
+		}
+		if (!m_glow_texture)
+		{
+			constexpr int SIZE = 32;
+			D3DLOCKED_RECT rect{};
+			if (FAILED(dev->CreateTexture(SIZE, SIZE, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &m_glow_texture, nullptr))
+				|| FAILED(m_glow_texture->LockRect(0, &rect, nullptr, 0))) {
+				return;
+			}
+			for (int y = 0; y < SIZE; ++y)
+			{
+				auto* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(rect.pBits) + y * rect.Pitch);
+				for (int x = 0; x < SIZE; ++x)
+				{
+					const float dx = (static_cast<float>(x) + 0.5f) / SIZE * 2.0f - 1.0f, dy = (static_cast<float>(y) + 0.5f) / SIZE * 2.0f - 1.0f;
+					const float share = std::clamp((1.0f - sqrtf(dx * dx + dy * dy)) * 2.5f, 0.0f, 1.0f);
+					row[x] = static_cast<uint32_t>(share * 255.0f) * 0x01010101u;
+				}
+			}
+			m_glow_texture->UnlockRect(0);
+		}
+
+		D3DMATRIX world{};
+		world._11 = world._22 = world._33 = world._44 = 1.0f;
+		dev->SetTransform(D3DTS_WORLD, &world);
+		dev->SetTexture(0, m_glow_texture);
+		for (const bool front : { true, false })
+		{
+			std::vector<ffp_vertex> v;
+			for (const auto& q : m_lamp_quads)
+			{
+				if (q.front != front) {
+					continue;
+				}
+				const float out = front ? 1.0f : -1.0f;
+				const auto corner = [&](const float s, const float t) {
+					const float a = s * q.half_width, b = t * q.half_height;
+					return ffp_vertex{ q.centre.x + q.side.x * a + q.up.x * b, q.centre.y + q.side.y * a + q.up.y * b, q.centre.z + q.side.z * a + q.up.z * b,
+						q.ahead.x * out, q.ahead.y * out, q.ahead.z * out, s * 0.5f + 0.5f, 0.5f - t * 0.5f };
+				};
+				for (const auto& c : { corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, 1), corner(1, -1), corner(-1, -1) }) {
+					v.push_back(c);
+				}
+			}
+			apply_material(dev, { game::face_blend::additive, 0xFF, false }, front ? 0x00FFF0D0u : 0x00FF1808u);
+			dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(v.size() / 3), v.data(), sizeof(ffp_vertex));
+		}
+	}
+
 	// Which triangles to drop so that those remain whose corners go clockwise about their normal in the game's left-handed
 	// world, seen from outside. A view or projection that mirrors turns that round on screen.
 	D3DCULL ignition_inject::culling_for(const D3DMATRIX& view, const D3DMATRIX& projection)
@@ -2730,6 +2839,8 @@ namespace comp
 		uint32_t draws = 0, vertices = 0;
 		const uint32_t game_draws_before_us = s_game_draws_this_frame;
 
+		const DWORD lights = set_headlights(dev);
+
 		s_injecting = true;
 		for (const auto& inst : m_queue)
 		{
@@ -2777,11 +2888,17 @@ namespace comp
 		// After the world, so translucent particles composite over it.
 		m_last_sprites = 0;
 		dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+		if (lights) {
+			draw_lamps(dev);
+		}
 		if (!m_sprites.empty()) {
 			submit_sprites(dev, view);
 		}
 		s_injecting = false;
 
+		for (DWORD i = 0; i < lights; ++i) {
+			dev->LightEnable(i, FALSE);
+		}
 		m_state_block->Apply();
 		screen_fit::s_submitting = false;
 		screen_fit::on_world_submitted();

@@ -8,6 +8,8 @@
 #include "modules/music.hpp"
 #include "modules/sound.hpp"
 #include "modules/tracer.hpp"
+#include "modules/weather.hpp"
+#include "modules/weather_select.hpp"
 #include "shared/common/remix_api.hpp"
 #include "shared/common/config.hpp"
 
@@ -90,6 +92,8 @@ namespace comp
 
 		music::install();
 		sound::install();
+		weather::install();
+		weather_select::install();
 
 		auto& cfg = shared::common::config::get();
 

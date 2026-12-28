@@ -418,7 +418,7 @@ namespace comp::screen_fit
 		if (!target || !shared::utils::hook::detour(reinterpret_cast<DWORD>(target), hk_clip_window,
 			reinterpret_cast<void**>(&o_clip_window)))
 		{
-			shared::common::log("IgnAspect", "failed to hook grClipWindow - 2D stays where the Glide wrapper puts it",
+			shared::common::log("IgnAspect", "failed to hook grClipWindow, 2D aspect ratio correction disabled",
 				shared::common::LOG_TYPE::LOG_TYPE_ERROR, true);
 		}
 
@@ -430,7 +430,7 @@ namespace comp::screen_fit
 		if (!detour(game::ADDR_RaceIris, hk_race_iris, reinterpret_cast<void**>(&o_race_iris))
 			|| !detour(game::ADDR_MenuIris, hk_menu_iris, reinterpret_cast<void**>(&o_menu_iris)))
 		{
-			shared::common::log("IgnAspect", "failed to hook the irises - they cover the 4:3 image only",
+			shared::common::log("IgnAspect", "failed to hook the iris transitions, they will only cover the 4:3 area",
 				shared::common::LOG_TYPE::LOG_TYPE_ERROR, true);
 		}
 
@@ -438,7 +438,7 @@ namespace comp::screen_fit
 			|| !detour(game::ADDR_DrawMessages, hk_draw_messages, reinterpret_cast<void**>(&o_draw_messages))
 			|| !detour(game::ADDR_DrawHud, hk_draw_hud, reinterpret_cast<void**>(&o_draw_hud)))
 		{
-			shared::common::log("IgnAspect", "failed to hook the HUD - it stays inside the 4:3 image",
+			shared::common::log("IgnAspect", "failed to hook the HUD, widescreen HUD disabled",
 				shared::common::LOG_TYPE::LOG_TYPE_ERROR, true);
 		}
 	}

@@ -13,7 +13,7 @@ namespace comp::ui_layer
 		constexpr D3DFORMAT WIDE = D3DFMT_A16B16G16R16F;
 
 		IDirect3DBaseTexture9* s_frame_buffer = nullptr;        // identity only, never dereferenced
-		IDirect3DPixelShader9 *s_soft = nullptr, *s_sharp = nullptr;
+		IDirect3DPixelShader9* s_filter = nullptr;
 		bool s_failed = false;
 
 		void say(const std::string& text, const shared::common::LOG_TYPE type) {
@@ -40,10 +40,10 @@ namespace comp::ui_layer
 			&& is_screen_sized(dev, width, height))
 		{
 			if (SUCCEEDED(dev->CreateRenderTarget(width, height, WIDE, samples, quality, lockable, out, nullptr))) {
-				say(std::format("the 2D is drawn on a {}x{} surface of floating point numbers", width, height), shared::common::LOG_TYPE::LOG_TYPE_GREEN);
+				say(std::format("HUD surface is {}x{} floating point, HDR range is kept", width, height), shared::common::LOG_TYPE::LOG_TYPE_GREEN);
 				return D3D_OK;
 			}
-			say("no surface of floating point numbers for the 2D - HDR ends at its white", shared::common::LOG_TYPE::LOG_TYPE_WARN);
+			say("could not create a floating point HUD surface, HDR will be clipped", shared::common::LOG_TYPE::LOG_TYPE_WARN);
 		}
 		return dev->CreateRenderTarget(width, height, format, samples, quality, lockable, out, shared);
 	}
@@ -79,20 +79,16 @@ namespace comp::ui_layer
 	void on_device_reset()
 	{
 		s_frame_buffer = nullptr;
-		for (auto* shader : { &s_soft, &s_sharp })
-		{
-			if (*shader) {
-				(*shader)->Release();
-				*shader = nullptr;
-			}
+		if (s_filter) {
+			s_filter->Release();
+			s_filter = nullptr;
 		}
 		s_failed = false;
 	}
 
 	smoothing::smoothing(IDirect3DDevice9* dev)
 	{
-		const int how = static_cast<int>(settings::value(settings::smooth_ui));
-		if (how < 1 || !s_frame_buffer || s_failed) {
+		if (!settings::on(settings::smooth_ui) || !s_frame_buffer || s_failed) {
 			return;
 		}
 		IDirect3DBaseTexture9* bound = nullptr;
@@ -104,12 +100,11 @@ namespace comp::ui_layer
 			return;
 		}
 
-		auto& shader = how == 1 ? s_soft : s_sharp;
-		if (!shader && FAILED(dev->CreatePixelShader(reinterpret_cast<const DWORD*>(how == 1 ? SOFT_PS : SHARP_PS), &shader)))
+		if (!s_filter && FAILED(dev->CreatePixelShader(reinterpret_cast<const DWORD*>(FILTER_PS), &s_filter)))
 		{
-			shader = nullptr;
+			s_filter = nullptr;
 			s_failed = true;
-			say("cannot make the shader that smooths the 2D", shared::common::LOG_TYPE::LOG_TYPE_ERROR);
+			say("could not create the HUD filter shader", shared::common::LOG_TYPE::LOG_TYPE_ERROR);
 			return;
 		}
 
@@ -125,7 +120,7 @@ namespace comp::ui_layer
 
 		namespace screen = game::screen;
 		const float size[4] = { screen::WIDTH, screen::HEIGHT, 1.0f / screen::WIDTH, 1.0f / screen::HEIGHT };
-		dev->SetPixelShader(shader);
+		dev->SetPixelShader(s_filter);
 		dev->SetPixelShaderConstantF(0, size, 1);
 		dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
 		dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);

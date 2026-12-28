@@ -39,11 +39,11 @@ namespace comp::settings
 	// In the order of the menu.
 	enum id : size_t
 	{
-		whole_track, merge_track, replace_props, smooth_normals, smooth_angle, fov_scale,
-		ground_lift, body_lean_limit, render_rate,
+		whole_track, merge_track, replace_props, smooth_normals, smooth_angle, fov_scale, render_rate,
+		ground_lift, body_lean_limit,
 		correct_aspect, hud_corners, smooth_ui, hdr_layer, menu_scene,
 		steady_sound, music, music_volume,
-		weather, weather_fade, storm_usa, storm_caribbean, storm_brazil, storm_iceland, storm_japan,
+		weather, weather_screen, time_of_day, race_weather, headlights, night_brightness, weather_fade, storm_usa, storm_caribbean, storm_brazil, storm_iceland, storm_japan,
 		suppress_world_raster, suppress_game_raster, keep_game_ui, suppress_game_blit, dump_textures, log_animation,
 		remix, remix_dll, chain_before, chain_after, ffp, albedo_stage, skinning, diagnostics, auto_capture,
 		COUNT

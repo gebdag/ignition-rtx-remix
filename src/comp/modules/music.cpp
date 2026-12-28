@@ -348,14 +348,14 @@ namespace comp::music
 
 		void** const slot = import_slot("winmm.dll", "mciSendStringA");
 		if (!slot) {
-			shared::common::log("IgnMusic", "the game's CD commands were not found - no music from files",
+			shared::common::log("IgnMusic", "failed to hook the CD commands, music files disabled",
 				shared::common::LOG_TYPE::LOG_TYPE_ERROR, true);
 			return;
 		}
 
 		find_tracks();
 		if (s_tracks.empty()) {
-			shared::common::log("IgnMusic", "no MUSIC/Track02.ogg - music only from a CD", shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
+			shared::common::log("IgnMusic", "MUSIC/Track02.ogg not found, using CD audio", shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
 			return;
 		}
 
@@ -372,7 +372,7 @@ namespace comp::music
 		s_mci_send_string = reinterpret_cast<mci_send_string_t>(*slot);
 		*slot = reinterpret_cast<void*>(hk_mci_send_string);
 		VirtualProtect(slot, sizeof(*slot), access, &access);
-		shared::common::log("IgnMusic", std::format("{} music tracks from the MUSIC folder", s_tracks.size() - 1),
+		shared::common::log("IgnMusic", std::format("found {} music tracks in the MUSIC folder", s_tracks.size() - 1),
 			shared::common::LOG_TYPE::LOG_TYPE_GREEN, true);
 	}
 }

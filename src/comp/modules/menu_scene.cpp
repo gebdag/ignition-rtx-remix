@@ -214,8 +214,7 @@ namespace comp::menu_scene
 		bool load(const add_page& add)
 		{
 			if (!recording_matches()) {
-				shared::common::log("IgnMenu", "the menu's recording is not the one this build knows - "
-					"leaving the menu background as it is", LOG_TYPE::LOG_TYPE_WARN, true);
+				shared::common::log("IgnMenu", "unknown menu recording, path traced menu disabled", LOG_TYPE::LOG_TYPE_WARN, true);
 				return false;
 			}
 
@@ -228,8 +227,7 @@ namespace comp::menu_scene
 				|| !make_car(cars, race::CAR_BUS, s_bus) || !make_car(cars, race::CAR_POLICE, s_police)
 				|| palette.size() < 8 + 768 || track_tex.empty() || car_tex.empty())
 			{
-				shared::common::log("IgnMenu", "could not read the Canada track or the cars - "
-					"leaving the menu background as it is", LOG_TYPE::LOG_TYPE_ERROR, true);
+				shared::common::log("IgnMenu", "could not read the Canada track or the cars, path traced menu disabled", LOG_TYPE::LOG_TYPE_ERROR, true);
 				return false;
 			}
 
@@ -242,7 +240,7 @@ namespace comp::menu_scene
 				}
 			}
 
-			shared::common::log("IgnMenu", std::format("menu race ready: {} objects, {} frames in {} shots",
+			shared::common::log("IgnMenu", std::format("path traced menu loaded: {} objects, {} frames, {} camera shots",
 				s_track.size(), race::FRAMES, race::SHOT_COUNT), LOG_TYPE::LOG_TYPE_GREEN, true);
 			return true;
 		}

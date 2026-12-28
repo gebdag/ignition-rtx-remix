@@ -229,6 +229,9 @@ namespace comp
 			// 0x00RRGGBB in place of the parts' own, or -1.
 			int32_t colour = -1;
 
+			// Whose body this is, or -1.
+			int32_t car = -1;
+
 			// How far a front wheel is turned; `world` does not have it yet.
 			game::wheels::steering steering;
 
@@ -432,6 +435,13 @@ namespace comp
 		bool m_scene_valid = false;
 
 		IDirect3DTexture9* m_white_texture = nullptr;
+		IDirect3DTexture9* m_glow_texture = nullptr;
+
+		// The lamps of the cars at night, in world space.
+		struct lamp_quad { D3DVECTOR centre, ahead, up, side; float half_width, half_height; bool front; };
+		std::vector<lamp_quad> m_lamp_quads;
+		DWORD set_headlights(IDirect3DDevice9* dev);
+		void draw_lamps(IDirect3DDevice9* dev);
 		IDirect3DVertexDeclaration9* m_vertex_decl = nullptr;
 
 		// A page as the game uploaded it, together with the palette that was live at that
