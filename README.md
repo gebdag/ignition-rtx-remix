@@ -20,6 +20,7 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 - Generated smooth normals with a configurable crease angle (`SmoothNormals`, `SmoothAngleDegrees`), and closed gaps between track pieces
 - Support for replacing props that are baked into the tracks: trees, palms, cacti, jungle plants, traffic cones, street lights and start gates (`ReplaceProps`)
 - Higher frame rate than the original 36 fps, at the same game speed (`RenderRateMultiplier`)
+- Smooth motion of cars, camera and moving objects at any frame rate, with even frame times and less input lag (`SmoothMotion`)
 - Fixed wheels sinking into the road and clipping through the car body (`GroundLift`, `BodyLeanLimit`)
 
 **HUD and menus**
@@ -58,7 +59,7 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 6. Go to the `BALTAZAR\DATA` folder.
 7. Make backup copies of `DEFAULT2.PSQ` and `TEST2.PFM` and rename the files `DEFAULT.PSQ` and `TEST.PFM` respectively.
 8. Set graphics options via the nGlide Configurator (Start menu > nGlide > nGlide Configurator).
-9. Add `rtx.sceneScale = 0.2176` to `rtx.conf`. One metre is 21.76 units in this game. Also add `exposeRemixApi = True` to `.trex\bridge.conf`. The Numos sky needs it for time of day and weather, the built-in sky for darker nights and storms.
+9. Add `rtx.sceneScale = 0.2176` to `rtx.conf`. One metre is 21.76 units in this game. Also add `exposeRemixApi = True` to `.trex\bridge.conf`. The Numos sky needs it for time of day and weather, the built-in sky for darker nights and storms. For less input lag also add `presentSemaphoreMaxFrames = 1` there; by default up to three finished frames can wait in line.
 10. Start the game via `Ign_3dfx.exe`. Press F4 to change settings.
 
 ## Building

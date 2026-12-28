@@ -27,6 +27,7 @@ namespace comp::settings
 				{ "Ignition", "SmoothAngleDegrees", GRAPHICS, "Crease angle", "Edges sharper than this angle keep hard shading.", number, next_race, 60, 0, 180, "%.0f degrees" },
 				{ "Ignition", "FovScale", GRAPHICS, "FOV scale", "1 is the original field of view. Lower values widen it.", number, at_once, 1, 0.5f, 2, "%.2f" },
 				{ "Ignition", "RenderRateMultiplier", GRAPHICS, "Frame rate multiplier", "Multiplies the original 36 fps limit. Game speed is not affected.", number, at_once, 2, 1, 6, "%.1fx" },
+				{ "Ignition", "SmoothMotion", GRAPHICS, "Smooth motion", "Interpolates cars, camera and moving objects between physics steps, evens out frame times and reduces input lag.", toggle, at_once, 1 },
 
 				{ "Ignition", "GroundLift", CARS, "Fix sunken wheels", "Stops wheels from sinking into the road on slopes.", toggle, at_once, 1 },
 				{ "Ignition", "BodyLeanLimit", CARS, "Body roll limit", "Limits how far the car body leans, so the tyres don't clip through it. 0 uses the original behaviour.", number, at_once, 2, 0, 35, "%.1f degrees" },

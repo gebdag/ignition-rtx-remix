@@ -43,7 +43,7 @@ namespace comp::settings
 	// In the order of the menu.
 	enum id : size_t
 	{
-		whole_track, merge_track, replace_props, smooth_normals, smooth_angle, fov_scale, render_rate,
+		whole_track, merge_track, replace_props, smooth_normals, smooth_angle, fov_scale, render_rate, smooth_motion,
 		ground_lift, body_lean_limit,
 		correct_aspect, hud_corners, smooth_ui, hdr_layer, menu_scene,
 		steady_sound, music, music_volume,

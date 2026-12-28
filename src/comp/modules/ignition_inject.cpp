@@ -11,6 +11,7 @@
 #include "weather_select.hpp"
 #include "overlay.hpp"
 #include "screen_fit.hpp"
+#include "smooth_motion.hpp"
 #include "comp/game/outline.hpp"
 #include "comp/game/silhouette.hpp"
 #include "comp/game/menu_race.hpp"
@@ -215,7 +216,7 @@ namespace comp
 		// Getting this wrong is invisible until an object pitches: the composition agrees with
 		// the camera's for yaw alone and for roll alone, which covers every piece of track
 		// scenery and any car on the flat. A car on a slope is the first thing that disagrees.
-		void object_rotation(const int16_t rot_x, const int16_t rot_y, const int16_t rot_z,
+		void object_rotation(const double rot_x, const double rot_y, const double rot_z,
 		                     float r[3][3])
 		{
 			const double k = game::OBJ_ANGLE_TO_RAD;
@@ -239,9 +240,6 @@ namespace comp
 
 	namespace
 	{
-		// Must outlive the patched instructions; they reference it directly.
-		double s_render_gate = 1.0;
-
 		bool s_smooth_normals = true;
 		float s_smooth_cos_threshold = 0.5f;   // 60 degrees
 
@@ -261,11 +259,7 @@ namespace comp
 	{
 		const float mult = settings::value(settings::render_rate);
 		static bool tried = false;
-		if ((mult <= 1.0f && !tried) || s_render_gate == 1.0 / static_cast<double>(mult)) {
-			return;
-		}
-
-		s_render_gate = 1.0 / static_cast<double>(mult);
+		smooth_motion::set_shortest_frame(1.0 / static_cast<double>(mult));
 		if (std::exchange(tried, true)) {
 			return;
 		}
@@ -286,14 +280,14 @@ namespace comp
 			auto* operand = reinterpret_cast<uint32_t*>(game::rebase(site) + 2);
 			DWORD prot = 0;
 			if (VirtualProtect(operand, sizeof(uint32_t), PAGE_EXECUTE_READWRITE, &prot)) {
-				*operand = reinterpret_cast<uint32_t>(&s_render_gate);
+				*operand = reinterpret_cast<uint32_t>(smooth_motion::gate());
 				VirtualProtect(operand, sizeof(uint32_t), prot, &prot);
 			}
 		}
 
 		shared::common::log("IgnRate", std::format(
 			"render gate lowered to {:.3f} ticks -- up to {:.0f} fps, logic still 36 Hz",
-			s_render_gate, 36.0 * mult), shared::common::LOG_TYPE::LOG_TYPE_GREEN, true);
+			1.0 / mult, 36.0 * mult), shared::common::LOG_TYPE::LOG_TYPE_GREEN, true);
 	}
 
 	bool ignition_inject::suppress_game_raster()
@@ -329,6 +323,7 @@ namespace comp
 		m_queue.reserve(256);
 		load_smoothing_settings();
 		set_render_rate();
+		smooth_motion::install();
 
 		// 0x0044D020 tail-calls 0x0044D640 for the focal range the game actually uses, so
 		// hooking the former covers both transform paths.
@@ -1476,15 +1471,18 @@ namespace comp
 		D3DMATRIX m{};
 
 		float r[3][3];
-		object_rotation(obj->rot_x, obj->rot_y, obj->rot_z, r);
+		smooth_motion::pose at{ { static_cast<double>(obj->pos_x), static_cast<double>(obj->pos_y), static_cast<double>(obj->pos_z) },
+			{ static_cast<double>(obj->rot_x), static_cast<double>(obj->rot_y), static_cast<double>(obj->rot_z) } };
+		smooth_motion::pose_of(obj, at);
+		object_rotation(at.rotation[0], at.rotation[1], at.rotation[2], r);
 
 		// Row-vector convention: world = vertex * M.
 		m._11 = r[0][0]; m._12 = r[1][0]; m._13 = r[2][0]; m._14 = 0.0f;
 		m._21 = r[0][1]; m._22 = r[1][1]; m._23 = r[2][1]; m._24 = 0.0f;
 		m._31 = r[0][2]; m._32 = r[1][2]; m._33 = r[2][2]; m._34 = 0.0f;
-		m._41 = static_cast<float>(obj->pos_x);
-		m._42 = static_cast<float>(obj->pos_y);
-		m._43 = static_cast<float>(obj->pos_z);
+		m._41 = static_cast<float>(at.position[0]);
+		m._42 = static_cast<float>(at.position[1]);
+		m._43 = static_cast<float>(at.position[2]);
 		m._44 = 1.0f;
 
 		return m;
