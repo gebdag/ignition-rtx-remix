@@ -12,10 +12,6 @@ namespace comp::settings_menu
 
 		bool s_not_written = false;
 
-		void apply(settings::option& o) {
-			s_not_written = !settings::changed(o);
-		}
-
 		// Whether another option leaves this one without effect.
 		bool idle(const size_t id)
 		{
@@ -52,7 +48,7 @@ namespace comp::settings_menu
 			case settings::kind::toggle:
 				if (bool is_on = o.on(); ImGui::Checkbox("##value", &is_on)) {
 					o.value = is_on ? 1.0f : 0.0f;
-					apply(o);
+					settings::edited(o);
 				}
 				break;
 
@@ -63,7 +59,7 @@ namespace comp::settings_menu
 				{
 					if (ImGui::Combo("##value", &n, o.choices)) {
 						o.value = static_cast<float>(n);
-						apply(o);
+						settings::edited(o);
 					}
 					break;
 				}
@@ -71,7 +67,7 @@ namespace comp::settings_menu
 					o.value = static_cast<float>(n);
 				}
 				if (ImGui::IsItemDeactivatedAfterEdit()) {
-					apply(o);
+					settings::edited(o);
 				}
 				break;
 			}
@@ -79,7 +75,7 @@ namespace comp::settings_menu
 			case settings::kind::number:
 				ImGui::SliderFloat("##value", &o.value, o.from, o.to, o.format, ImGuiSliderFlags_AlwaysClamp);
 				if (ImGui::IsItemDeactivatedAfterEdit()) {
-					apply(o);
+					settings::edited(o);
 				}
 				break;
 
@@ -93,7 +89,7 @@ namespace comp::settings_menu
 				}
 				if (ImGui::IsItemDeactivatedAfterEdit()) {
 					o.words = typed;
-					apply(o);
+					settings::edited(o);
 				}
 				break;
 			}
@@ -197,17 +193,35 @@ namespace comp::settings_menu
 	void draw()
 	{
 		const auto options = settings::all();
-		if (std::ranges::any_of(options, &settings::option::waits_for_restart)) {
-			ImGui::TextColored(LATER, "Restart the game to apply all changes.");
+		const bool unsaved = std::ranges::any_of(options, &settings::option::unsaved);
+
+		// Outside of the scrolled part, so that it stays in view.
+		ImGui::BeginDisabled(!unsaved);
+		if (ImGui::Button("Save to ini")) {
+			s_not_written = !settings::save();
+		}
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		if (unsaved && s_not_written) {
+			ImGui::TextColored(WRONG, "Could not write remix-comp-proxy.ini.");
+		}
+		else if (unsaved) {
+			ImGui::TextColored(LATER, "Unsaved changes. They are lost when the game closes.");
 		}
 		else {
-			ImGui::TextDisabled("Settings are saved to remix-comp-proxy.ini. Hover for details, right-click to reset.");
+			ImGui::TextDisabled("No unsaved changes.");
 		}
-		if (s_not_written) {
-			ImGui::TextColored(WRONG, "Could not write remix-comp-proxy.ini. Changes will be lost when the game closes.");
+		if (std::ranges::any_of(options, &settings::option::waits_for_restart)) {
+			ImGui::TextColored(LATER, unsaved ? "Some changes require saving and restarting the game." : "Some changes require restarting the game.");
+		}
+		else {
+			ImGui::TextDisabled("Hover over a setting for details.");
 		}
 		ImGui::Spacing();
 
+		if (!ImGui::BeginChild("options", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_AlwaysVerticalScrollbar)) {
+			return ImGui::EndChild();
+		}
 		for (size_t first = 0; first < options.size(); )
 		{
 			size_t end = first;
@@ -250,5 +264,6 @@ namespace comp::settings_menu
 			}
 			ImGui::EndPopup();
 		}
+		ImGui::EndChild();
 	}
 }

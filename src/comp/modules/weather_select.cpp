@@ -150,7 +150,7 @@ namespace comp::weather_select
 			}
 			if (static_cast<int>(option.value) != choice) {
 				option.value = static_cast<float>(choice);
-				settings::changed(option);
+				settings::changed();
 			}
 			if (sprite) {
 				reinterpret_cast<void(__cdecl*)(void*, int, int)>(game::rebase(ADDR_drawSpriteAt))(sprite, PICTURE_X, PICTURE_Y);

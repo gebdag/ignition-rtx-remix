@@ -14,28 +14,30 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 
 ## Features
 
-- Object-space geometry injection with the game's textures, palettes and animated texture frames
-- Sprites and coloured (untextured) triangles
-- Smoothed vertex normals (Ignition has none), across the joints between pieces of the track too, with a configurable crease angle
-- Slits between pieces of the track that do not quite meet are closed, so no sky shines through
-- Wheels lifted out of the road surface, which the original depth-bucket renderer hid
-- Render rate unlocked from the 36 Hz logic tick (game speed unchanged)
-- HUD and menus kept, world raster suppressed
-- Correct aspect ratio on any screen: the 3D view widens, the menus stay 4:3, and the circles that open and close over the picture cover all of it
-- Race HUD in the corners of a wide screen (`HudCorners=0` keeps it inside the 4:3 image)
-- Car bodies held off their own tyres when they lean (`BodyLeanLimit=0` leans them as far as the game does)
-- The Beetle's whip aerial, lines and a flat ball in the original, drawn as a solid rod and ball
-- Path traced menu: the race playing behind it, originally a 17 fps recording of flat triangles, is rebuilt in 3D and moves at the full frame rate, and so are the cars in the car selection, while their buttons stay the flat 2D of the game (`MenuScene=0` plays the recording)
-- Sound without the hitches of a missing music CD and of slow frames (`SteadySound=0` leaves it to the game)
-- The music, from the `MUSIC` folder of the GOG version instead of a CD (`Music`, `MusicVolume`)
-- Canada's rain, lines in the original, drawn as thin strips, and its lightning bolts give light
-- Weather with Remix Plus: the sky follows the game's own weather (Canada's thunderstorm, Austria's snow, the wind in the USA), every level and the menu have a preset of their own, and the Caribbean, Brazil and Japan get a passing thunderstorm that the game never had. A race begins in the weather of its level, and changes on the way fade (`[Weather]` in `remix-comp-proxy.ini`)
-- Trees, palms, cacti, jungle plants, traffic cones, street lamps and start gates can be replaced, though the game has them baked into its tracks (`ReplaceProps`)
-- Front wheels are drawn as one shape and turned, instead of a new shape for every steering angle, so a replacement mod needs one entry for each
-- The whole track is drawn at all times (`WholeTrack`), joined into a few hundred draws instead of 1500 to 2700 (`MergeTrack`). Whatever a mod replaces stays a mesh of its own; set `MergeTrack=0` while capturing to get single pieces of the track
-- HDR with Remix Plus also where the HUD is marked as UI (`HdrLayer`)
-- Smoothed HUD and menus: soft or following the edges (`SmoothUI`)
-- F4 opens a menu with every option of `remix-comp-proxy.ini`, most of which take effect at once
+**Graphics**
+- Path traced tracks, cars, sprites and effects with the game's own textures and texture animations
+- Culling disabled: the entire track is always rendered (`WholeTrack`), with merged draw calls (`MergeTrack`). Set `MergeTrack=0` to capture individual track meshes
+- Generated smooth normals with a configurable crease angle (`SmoothNormals`, `SmoothAngleDegrees`), and closed gaps between track pieces
+- Support for replacing props that are baked into the tracks: trees, palms, cacti, jungle plants, traffic cones, street lights and start gates (`ReplaceProps`)
+- Higher frame rate than the original 36 fps, at the same game speed (`RenderRateMultiplier`)
+- Fixed wheels sinking into the road and clipping through the car body (`GroundLift`, `BodyLeanLimit`)
+
+**HUD and menus**
+- Correct aspect ratio on any screen (`CorrectAspect`) and a widescreen HUD (`HudCorners`)
+- Path traced main menu and car selection (`MenuScene`)
+- HDR support with Remix Plus when the HUD is tagged as UI (`HdrLayer`)
+- Optional HUD filtering (`SmoothUI`)
+- Settings menu with F4. Changes apply right away and are only written to `remix-comp-proxy.ini` with the "Save to ini" button
+
+**Time of day and weather** (requires Remix Plus)
+- Two new screens before a race, in the style of the game's menu: time of day (day, sunset, night) and weather (default, clear, fog, storm). Both start on the game's default (`SelectScreen`)
+- Car headlights and tail lights at night, in fog and in storms (`Headlights`)
+- The sky follows the game's own weather: thunderstorms in Canada, snow in Austria, wind in the USA. The Caribbean, Brazil and Japan get a passing thunderstorm (`Storm_<level>`)
+- Weather presets for every track and the menu
+
+**Audio**
+- Fixed audio stutter (`SteadySound`)
+- Soundtrack from the `MUSIC` folder of the GOG version instead of a CD (`Music`, `MusicVolume`)
 
 ## Requirements
 
@@ -55,9 +57,8 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 6. Go to the `BALTAZAR\DATA` folder.
 7. Make backup copies of `DEFAULT2.PSQ` and `TEST2.PFM` and rename the files `DEFAULT.PSQ` and `TEST.PFM` respectively.
 8. Set graphics options via the nGlide Configurator (Start menu > nGlide > nGlide Configurator).
-9. Add `rtx.sceneScale = 0.2176` to `rtx.conf`. One metre is 21.76 units in this game. For the weather, which needs Remix Plus, also add `exposeRemixApi = True` to `.trex\bridge.conf`.
-10. Set options for increased refresh rate (default 2x speed) or smoothed normals (default on) in `remix-comp-proxy.ini`.
-11. Start the game via `Ign_3dfx.exe`.
+9. Add `rtx.sceneScale = 0.2176` to `rtx.conf`. One metre is 21.76 units in this game. For time of day and weather with Remix Plus, also add `exposeRemixApi = True` to `.trex\bridge.conf`.
+10. Start the game via `Ign_3dfx.exe`. Press F4 to change settings.
 
 ## Building
 

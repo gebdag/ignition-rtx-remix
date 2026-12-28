@@ -92,6 +92,8 @@ namespace comp::settings
 				}
 				i.at_start = i.value;
 				i.words_at_start = i.words;
+				i.saved = i.value;
+				i.words_saved = i.words;
 			}
 			return o;
 		}
@@ -105,27 +107,56 @@ namespace comp::settings
 
 	uint32_t changes() { return s_changes; }
 
-	bool changed(option& o)
+	void changed() { ++s_changes; }
+
+	void edited(option& o)
 	{
-		++s_changes;
-		std::string written = o.words;
-		if (o.type != kind::text)
+		o.edited = true;
+		changed();
+	}
+
+	namespace
+	{
+		bool write(const option& o)
 		{
-			written = o.type == kind::number ? std::format("{:.2f}", o.value) : std::format("{:.0f}", o.value);
-			if (written.contains('.')) {
-				written.erase(written.find_last_not_of('0') + 1);
+			std::string written = o.words;
+			if (o.type != kind::text)
+			{
+				written = o.type == kind::number ? std::format("{:.2f}", o.value) : std::format("{:.0f}", o.value);
+				if (written.contains('.')) {
+					written.erase(written.find_last_not_of('0') + 1);
+				}
+				if (written.ends_with('.')) {
+					written.pop_back();
+				}
 			}
-			if (written.ends_with('.')) {
-				written.pop_back();
-			}
+			return shared::common::config::get().set_string(o.section, o.key, written);
 		}
-		return shared::common::config::get().set_string(o.section, o.key, written);
+	}
+
+	bool save()
+	{
+		bool all_written = true;
+		for (auto& o : all())
+		{
+			if (!o.unsaved()) {
+				continue;
+			}
+			if (!write(o)) {
+				all_written = false;
+				continue;
+			}
+			o.saved = o.value;
+			o.words_saved = o.words;
+			o.edited = false;
+		}
+		return all_written;
 	}
 
 	void restore(option& o)
 	{
 		o.value = o.standard;
 		o.words = o.standard_text;
-		changed(o);
+		edited(o);
 	}
 }

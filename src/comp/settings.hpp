@@ -31,9 +31,13 @@ namespace comp::settings
 		std::string words;
 		float at_start = 0.0f;               // what the parts that only look once are using
 		std::string words_at_start;
+		float saved = 0.0f;                  // what the ini has
+		std::string words_saved;
+		bool edited = false;                 // in the F4 menu
 
 		bool on() const { return value != 0.0f; }
 		bool waits_for_restart() const { return effect == takes::restart && (value != at_start || words != words_at_start); }
+		bool unsaved() const { return edited && (value != saved || words != words_saved); }
 	};
 
 	// In the order of the menu.
@@ -55,10 +59,14 @@ namespace comp::settings
 	inline bool on(const id which) { return get(which).on(); }
 	inline float value(const id which) { return get(which).value; }
 
-	// Counts the changes made in the menu, for whatever keeps something it worked out from an option.
+	// Counts the changes made in either menu, for whatever keeps something it worked out from an option.
 	uint32_t changes();
 
-	// After `o` was changed: tells the others and writes it to the ini.
-	bool changed(option& o);
+	// After an option was changed for this session only.
+	void changed();
+
+	// The F4 menu: changes count at once, and reach the ini with save().
+	void edited(option& o);
 	void restore(option& o);
+	bool save();
 }

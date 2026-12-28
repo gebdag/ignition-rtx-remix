@@ -611,7 +611,7 @@ namespace comp
 	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x + 12.0f, 8));	\
 	if (ImGui::BeginTabItem(NAME)) {																		\
 		ImGui::PopStyleVar(1);																				\
-		if (ImGui::BeginChild("##child_" NAME, ImVec2(0, ImGui::GetContentRegionAvail().y - 38 * m_scale), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_AlwaysVerticalScrollbar )) {	\
+		if (ImGui::BeginChild("##child_" NAME, ImVec2(0, ImGui::GetContentRegionAvail().y - 38 * m_scale), ImGuiChildFlags_AlwaysUseWindowPadding)) {	\
 			FUNC(); ImGui::EndChild();																		\
 		} else {																							\
 			ImGui::EndChild();																				\
@@ -656,7 +656,7 @@ namespace comp
 
 		{
 			ImGui::Separator();
-			const char* movement_hint_str = "Right-click an option for its normal value ";
+			const char* movement_hint_str = "Right-click a setting to reset it ";
 
 			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
 			{
