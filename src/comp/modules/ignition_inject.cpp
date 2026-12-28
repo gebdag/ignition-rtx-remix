@@ -34,6 +34,9 @@ namespace comp
 		int __cdecl hk_create_object_grid(const int32_t max_x, const int32_t max_z, const int32_t objects)
 		{
 			s_level_changed = true;
+			if (reinterpret_cast<uint32_t>(_ReturnAddress()) == game::rebase(game::RET_LevelObjectGrid)) {
+				comp::weather::level_loading();
+			}
 			return o_create_object_grid(max_x, max_z, objects);
 		}
 
@@ -679,7 +682,9 @@ namespace comp
 			int32_t src_index[3];             // mesh vertex indices, for sharing normals
 			ffp_vertex v[3];
 			int32_t tile;                     // NO_TILE unless the UVs sit inside one frame
-			bool left_out;                    // part of something that is replaced
+			// Part of something that is replaced or never seen. Dropped at the end: the normals and the covers of slits
+			// count all of them. A cover is a copy of the triangle it is beside, so it goes with it.
+			bool left_out;
 		};
 
 		// The 64x64 frame a triangle's UVs sit inside, or NO_TILE when they span more than one.
@@ -765,6 +770,7 @@ namespace comp
 
 				for (auto& t : tri) { t.nx = nx; t.ny = ny; t.nz = nz; }
 
+				pt.left_out = leave_out && std::ranges::binary_search(*leave_out, i);
 				pt.tex_sel = tex_sel;
 				pt.colour = colour;
 				pt.textured = textured;
@@ -817,16 +823,6 @@ namespace comp
 
 		if (tris.empty()) {
 			return false;
-		}
-
-		// Marked first and dropped at the end: the normals and the covers of slits count all of them. A cover
-		// is a copy of the triangle it is beside, so it goes with it.
-		if (leave_out) {
-			for (const auto i : *leave_out) {
-				if (i < tris.size()) {
-					tris[i].left_out = true;
-				}
-			}
 		}
 
 		// Lightning is a light, and Remix takes additive surfaces for that.
@@ -917,7 +913,7 @@ namespace comp
 	// Rebuilds one cache entry from the mesh as it stands right now, reusing the vertex buffer
 	// whenever it is still the right size.
 	bool ignition_inject::fill_geometry(IDirect3DDevice9* dev, const game::ign_mesh* mesh,
-	                                    mesh_geometry& geo)
+	                                    const bool mover, mesh_geometry& geo)
 	{
 		std::vector<ffp_vertex> vertices;
 		std::vector<mesh_part> parts;
@@ -925,8 +921,20 @@ namespace comp
 		if (!shared) {
 			shared = m_menu_normals.find(mesh);
 		}
+		geo.two_sided = game::aerial::is(mesh) || game::weather::is_drops(mesh) || game::weather::is_bolt(mesh);
 		geo.props = track_props().find(mesh);
-		if (!extract_geometry(mesh, vertices, parts, shared, geo.props ? &geo.props->faces : nullptr))
+		std::vector<uint16_t> plate;
+		if (geo.props)
+		{
+			const auto& from = *game::mesh_vertices(mesh);
+			geo.props_from[0] = static_cast<float>(from.x);
+			geo.props_from[1] = static_cast<float>(-from.y);
+			geo.props_from[2] = static_cast<float>(from.z);
+		}
+		else if (mover) {
+			plate = game::plate_under(mesh);
+		}
+		if (!extract_geometry(mesh, vertices, parts, shared, geo.props ? &geo.props->faces : plate.empty() ? nullptr : &plate))
 		{
 			if (!geo.props) {
 				return false;
@@ -1317,7 +1325,7 @@ namespace comp
 	}
 
 	const ignition_inject::mesh_geometry* ignition_inject::geometry_for(IDirect3DDevice9* dev,
-	                                                                    game::ign_mesh* mesh)
+	                                                                    game::ign_mesh* mesh, const bool mover)
 	{
 		if (const auto it = m_geometry.find(mesh); it != m_geometry.end())
 		{
@@ -1330,7 +1338,7 @@ namespace comp
 				if (const uint64_t sig = mesh_signature(mesh); sig != geo.signature)
 				{
 					++m_geometry_rebuilds;
-					if (!fill_geometry(dev, mesh, geo)) {
+					if (!fill_geometry(dev, mesh, mover, geo)) {
 						return nullptr;
 					}
 					if (s_log_animation) {
@@ -1349,7 +1357,7 @@ namespace comp
 		geo.signature = mesh_signature(mesh);
 		geo.last_used_scene = m_scenes_submitted;
 		geo.last_checked_scene = m_scenes_submitted;
-		if (!fill_geometry(dev, mesh, geo)) {
+		if (!fill_geometry(dev, mesh, mover, geo)) {
 			if (geo.vertex_buffer) geo.vertex_buffer->Release();
 			return nullptr;
 		}
@@ -1550,6 +1558,7 @@ namespace comp
 	void ignition_inject::smooth_level()
 	{
 		std::vector<game::normals::field::placed> pieces;
+		size_t with_props = 0, props = 0;
 		game::for_each_placed_object([&](const game::ign_object* o)
 		{
 			const auto* mesh = o->mesh;
@@ -1557,6 +1566,10 @@ namespace comp
 				&& mesh->vertex_count > 0 && mesh->vertex_count <= MAX_SANE_VERTICES
 				&& mesh->face_count > 0 && mesh->face_count <= MAX_SANE_FACES) {
 				pieces.push_back({ mesh, { o->pos_x, o->pos_y, o->pos_z }, game::object_is_ground(o) });
+				if (const auto* p = track_props().find(mesh)) {
+					++with_props;
+					props += p->places.size();
+				}
 			}
 		});
 
@@ -1570,6 +1583,8 @@ namespace comp
 		if (!known) {
 			shared::common::log("Ignition", std::format("smoothed {} pieces of scenery together and closed their gaps with {} triangles",
 				pieces.size(), m_level_normals.patches()),
+				shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
+			shared::common::log("Ignition", std::format("{} pieces of this level have things to replace, {} in all", with_props, props),
 				shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
 		}
 	}
@@ -1597,9 +1612,10 @@ namespace comp
 		return list;
 	}
 
-	void ignition_inject::queue_props(IDirect3DDevice9* dev, const game::props::piece& piece, const D3DMATRIX& world)
+	void ignition_inject::queue_props(IDirect3DDevice9* dev, const mesh_geometry& piece, const D3DMATRIX& world)
 	{
-		for (const auto& p : piece.places)
+		const auto* from = piece.props_from;
+		for (const auto& p : piece.props->places)
 		{
 			auto& geo = m_stand_ins[p.asset];
 			if (!geo.vertex_buffer)
@@ -1625,12 +1641,16 @@ namespace comp
 				geo.vertex_buffer->Unlock();
 				geo.vertex_count = static_cast<uint32_t>(v.size());
 				geo.triangle_count = geo.vertex_count / 3;
+				geo.two_sided = true;
 				geo.parts = { { 0, 0x00FFFFFFu, false, { game::face_blend::opaque, 0xFF, false }, NO_TILE, 0, geo.triangle_count } };
 			}
-			D3DMATRIX at{};
+			D3DMATRIX in = p.at, at{};
+			for (int c = 0; c < 3; ++c) {
+				in.m[3][c] += from[c];
+			}
 			for (int r = 0; r < 4; ++r) {
 				for (int c = 0; c < 4; ++c) {
-					at.m[r][c] = p.at.m[r][0] * world.m[0][c] + p.at.m[r][1] * world.m[1][c] + p.at.m[r][2] * world.m[2][c] + p.at.m[r][3] * world.m[3][c];
+					at.m[r][c] = in.m[r][0] * world.m[0][c] + in.m[r][1] * world.m[1][c] + in.m[r][2] * world.m[2][c] + in.m[r][3] * world.m[3][c];
 				}
 			}
 			m_queue.push_back({ &geo, at, 0, false, true });
@@ -1775,12 +1795,12 @@ namespace comp
 			const D3DMATRIX world = build_world(obj);
 			collect_sprites(obj, world);
 
-			const auto geo = geometry_for(dev, mesh);
+			const auto geo = geometry_for(dev, mesh, game::id_is_mover(obj->type));
 			if (!geo || (!geo->triangle_count && !geo->props)) {
 				++m_obj_extract_failed;
 			}
 			if (geo && geo->props) {
-				queue_props(dev, *geo->props, world);
+				queue_props(dev, *geo, world);
 			}
 
 			if (geo && geo->triangle_count) {
@@ -1836,9 +1856,9 @@ namespace comp
 
 		for (const auto& i : m_menu.instances)
 		{
-			const auto geo = geometry_for(dev, i.mesh);
+			const auto geo = geometry_for(dev, i.mesh, i.type == menu_scene::kind::loose);
 			if (geo && geo->props) {
-				queue_props(dev, *geo->props, i.world);
+				queue_props(dev, *geo, i.world);
 			}
 			if (geo && geo->triangle_count) {
 				m_queue.push_back({ geo, i.world, 0, i.type == menu_scene::kind::car,
@@ -2548,6 +2568,15 @@ namespace comp
 		}
 	}
 
+	// Which triangles to drop so that those remain whose corners go clockwise about their normal in the game's left-handed
+	// world, seen from outside. A view or projection that mirrors turns that round on screen.
+	D3DCULL ignition_inject::culling_for(const D3DMATRIX& view, const D3DMATRIX& projection)
+	{
+		const float turn = view._11 * (view._22 * view._33 - view._23 * view._32) - view._12 * (view._21 * view._33 - view._23 * view._31)
+			+ view._13 * (view._21 * view._32 - view._22 * view._31);
+		return turn * projection._11 * projection._22 * projection._34 > 0.0f ? D3DCULL_CCW : D3DCULL_CW;
+	}
+
 	void ignition_inject::submit(IDirect3DDevice9* dev)
 	{
 		D3DMATRIX view{}, projection{};
@@ -2615,9 +2644,9 @@ namespace comp
 		dev->SetRenderState(D3DRS_ALPHAREF, 0);
 		dev->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATER);
 		dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-		// Ignition picks its winding at runtime from the sign of scene->zoom, so neither
-		// winding can be assumed here.
-		dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+		// The game draws a triangle only from its front, whichever way round that comes out on screen, and
+		// has models that rely on it: rooms open to the camera, land that is seen from above alone.
+		const D3DCULL front_only = culling_for(view, projection);
 
 		ensure_white_texture(dev);
 		// Modulating by the texture factor rather than selecting the texture lets flat-shaded
@@ -2667,6 +2696,7 @@ namespace comp
 		{
 			dev->SetTransform(D3DTS_WORLD, &inst.world);
 			dev->SetStreamSource(0, inst.geometry->vertex_buffer, 0, sizeof(ffp_vertex));
+			dev->SetRenderState(D3DRS_CULLMODE, inst.geometry->two_sided ? D3DCULL_NONE : front_only);
 
 			for (const auto& part : inst.geometry->parts)
 			{
@@ -2700,6 +2730,7 @@ namespace comp
 		}
 		// After the world, so translucent particles composite over it.
 		m_last_sprites = 0;
+		dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
 		if (!m_sprites.empty()) {
 			submit_sprites(dev, view);
 		}

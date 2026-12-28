@@ -104,8 +104,8 @@ namespace comp
 		void capture_scene();
 		static bool cars_replaced();
 		static const game::props::file& track_props();
-		void queue_props(IDirect3DDevice9* dev, const game::props::piece& piece, const D3DMATRIX& world);
 		void add_own_rain(IDirect3DDevice9* dev);
+		static D3DCULL culling_for(const D3DMATRIX& view, const D3DMATRIX& projection);
 
 		// Called from the proxy's BeginScene, immediately after the real BeginScene succeeds.
 		//
@@ -177,8 +177,12 @@ namespace comp
 			uint64_t signature;
 			std::vector<mesh_part> parts;
 
-			// The things in it that are replaced, and so are not part of the buffer.
+			// The things in it that are replaced, and so are not part of the buffer, and the corner their places count from.
 			const game::props::piece* props;
+			float props_from[3];
+
+			// Made here rather than by the game, so its triangles need not face the camera as the game's do.
+			bool two_sided;
 
 			// Object-space positions in vertex-buffer order, three per triangle, kept so the
 			// ground probe can work on the CPU. Positions only -- normals and UVs are not needed
@@ -279,8 +283,9 @@ namespace comp
 		// there localises the fault to our side of the capture.
 		void log_animation_state(const game::ign_mesh* mesh) const;
 
-		const mesh_geometry* geometry_for(IDirect3DDevice9* dev, game::ign_mesh* mesh);
-		bool fill_geometry(IDirect3DDevice9* dev, const game::ign_mesh* mesh, mesh_geometry& geo);
+		const mesh_geometry* geometry_for(IDirect3DDevice9* dev, game::ign_mesh* mesh, bool mover = false);
+		void queue_props(IDirect3DDevice9* dev, const mesh_geometry& piece, const D3DMATRIX& world);
+		bool fill_geometry(IDirect3DDevice9* dev, const game::ign_mesh* mesh, bool mover, mesh_geometry& geo);
 		static ffp_vertex continue_triangle(const ffp_vertex (&t)[3], float x, float y, float z);
 		static bool same_side(const ffp_vertex (&a)[3], const ffp_vertex (&b)[3]);
 		static bool extract_geometry(const game::ign_mesh* mesh, std::vector<ffp_vertex>& out,

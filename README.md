@@ -29,7 +29,7 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 - Sound without the hitches of a missing music CD and of slow frames (`SteadySound=0` leaves it to the game)
 - The music, from the `MUSIC` folder of the GOG version instead of a CD (`Music`, `MusicVolume`)
 - Canada's rain, lines in the original, drawn as thin strips, and its lightning bolts give light
-- Weather with Remix Plus: the sky follows the game's own weather (Canada's thunderstorm, Austria's snow, the wind in the USA), every level and the menu have a preset of their own, and the Caribbean, Brazil and Japan get a passing thunderstorm that the game never had (`[Weather]` in `remix-comp-proxy.ini`)
+- Weather with Remix Plus: the sky follows the game's own weather (Canada's thunderstorm, Austria's snow, the wind in the USA), every level and the menu have a preset of their own, and the Caribbean, Brazil and Japan get a passing thunderstorm that the game never had. A race begins in the weather of its level, and changes on the way fade (`[Weather]` in `remix-comp-proxy.ini`)
 - Trees, palms, cacti, jungle plants, traffic cones, street lamps and start gates can be replaced, though the game has them baked into its tracks (`ReplaceProps`)
 - Front wheels are drawn as one shape and turned, instead of a new shape for every steering angle, so a replacement mod needs one entry for each
 - F4 debug overlay (ImGui)

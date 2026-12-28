@@ -96,6 +96,18 @@ namespace comp::weather
 			return all[static_cast<size_t>(level)];
 		}
 
+		// A race begins in the plain weather of its level. Places with another only count once the first player has been driving
+		// outside of them: the wind in the USA begins on the starting line, and the game's flag is left over from the last race
+		// until it is first looked at.
+		bool underway = false;
+		float rain_share = 0.0f;
+
+		void race_begins()
+		{
+			underway = false;
+			rain_share = 0.0f;
+		}
+
 		// Whether the first player drives through a stretch that the ini gives a storm. Not in Canada or Austria: the game uses the
 		// place it would take for its own rain and snow.
 		bool in_own_storm()
@@ -117,6 +129,20 @@ namespace comp::weather
 			return on;
 		}
 
+		// Whether they are where the game has its weather.
+		bool in_games_own()
+		{
+			namespace wx = game::weather;
+			return wx::of_level() != wx::kind::none && wx::value<int32_t>(wx::ADDR_g_inside) == 1;
+		}
+
+		void look_where_we_are()
+		{
+			constexpr float DRIVING = 0.02f, LAST_BIT = 0.95f;      // of the lap; the cars line up on either side of its end
+			const float at = game::weather::lap_fraction();
+			underway = underway || (at > DRIVING && at < LAST_BIT && !in_own_storm() && !in_games_own());
+		}
+
 		// The names Remix looks for among the presets' bindings, the most particular first.
 		std::string names(const bool menu, bool& bolts)
 		{
@@ -130,9 +156,12 @@ namespace comp::weather
 			if (menu) {
 				return "menu," + name;
 			}
-			const auto kind = wx::of_level();
-			if (kind != wx::kind::none && wx::value<int32_t>(wx::ADDR_g_inside) == 1)
+			if (!underway) {
+				return name;
+			}
+			if (in_games_own())
 			{
+				const auto kind = wx::of_level();
 				bolts = kind == wx::kind::rain;
 				const char* what = bolts ? "storm" : kind == wx::kind::snow ? "snow" : "wind";
 				return std::format("{}_{},{},{}", name, what, what, name);
@@ -142,35 +171,133 @@ namespace comp::weather
 			}
 			return name;
 		}
+
+		bool set(const char* key, const std::string& value)
+		{
+			const int error = set_config(key, value.c_str());
+			if (error) {
+				say(std::format("Remix refuses {} = \"{}\": {}", key, value, error), shared::common::LOG_TYPE::LOG_TYPE_WARN);
+			}
+			return error == 0;
+		}
+
+		// Remix goes from one weather to another as far as it is told to. Left alone it would take the seconds of the preset, also
+		// at the start of a race.
+		class transition
+		{
+		public:
+			void show(const std::string& name, const bool at_once, const float seconds)
+			{
+				static const float FADE = shared::common::config::get().get_float("Weather", "FadeSeconds", 6.0f);
+				if (at_once || m_share < 0.0f || FADE <= 0.0f)
+				{
+					if (name != m_to) {
+						set(WEATHER, name);
+						say(std::format("weather is now \"{}\"", name), shared::common::LOG_TYPE::LOG_TYPE_DEFAULT);
+						m_to = name;
+					}
+					blend(1.0f);
+					return;
+				}
+				if (name != m_to)
+				{
+					// In this order the picture stays as it is with each of the three. A third weather waits for the end of a
+					// fade; one back to where it came from turns it round.
+					if (m_share >= 1.0f)
+					{
+						m_from = std::exchange(m_to, name);
+						set(OUTGOING, m_from);
+						blend(0.0f);
+						set(WEATHER, m_to);
+						say(std::format("weather turns to \"{}\"", m_to), shared::common::LOG_TYPE::LOG_TYPE_DEFAULT);
+					}
+					else if (name == m_from)
+					{
+						std::swap(m_from, m_to);
+						set(OUTGOING, m_from);
+						set(WEATHER, m_to);
+						blend(1.0f - m_share);
+						say(std::format("weather turns back to \"{}\"", m_to), shared::common::LOG_TYPE::LOG_TYPE_DEFAULT);
+					}
+				}
+				if (m_share < 1.0f) {
+					blend(std::min(m_share + seconds / FADE, 1.0f));
+				}
+			}
+
+		private:
+			static constexpr const char* WEATHER = "rtx.weather.gameWeather";
+			static constexpr const char* OUTGOING = "rtx.weather.gameWeatherOutgoing";
+			static constexpr const char* BLEND = "rtx.weather.gameWeatherBlend";
+
+			void blend(const float share)
+			{
+				if (share != m_share) {
+					set(BLEND, std::format("{:.4f}", share));
+					m_share = share;
+				}
+			}
+
+			std::string m_from, m_to = "-";
+			float m_share = -1.0f;                 // of the way to m_to
+		};
+		transition sky;
+
+		class stopwatch
+		{
+		public:
+			// Seconds since the last call, but no jump after a pause.
+			float lap()
+			{
+				const auto now = GetTickCount64(), before = std::exchange(m_last, now);
+				return std::min(static_cast<float>(now - before) / 1000.0f, 0.25f);
+			}
+
+		private:
+			ULONGLONG m_last = GetTickCount64();
+		};
 	}
 
 	float own_rain()
 	{
 		constexpr float SECONDS = 3.0f;           // from the first drops to all of them
-		static float share = 0.0f;
-		static ULONGLONG last = GetTickCount64();
-		const auto now = GetTickCount64();
-		const float step = std::min(static_cast<float>(now - last) / 1000.0f, 0.25f) / SECONDS;
-		last = now;
-		share = std::clamp(share + (enabled() && in_own_storm() ? step : -step), 0.0f, 1.0f);
-		return share;
+		static stopwatch watch;
+		const float step = watch.lap() / SECONDS;
+		rain_share = std::clamp(rain_share + (enabled() && underway && in_own_storm() ? step : -step), 0.0f, 1.0f);
+		return rain_share;
+	}
+
+	void level_loading()
+	{
+		race_begins();
+		if (enabled() && set_config)
+		{
+			bool bolts = false;
+			sky.show(names(false, bolts), true, 0.0f);
+		}
 	}
 
 	void update(const bool menu)
 	{
-		if (!enabled() || !connect()) {
+		if (!enabled()) {
 			return;
 		}
-
-		bool bolts = false;
-		static std::string shown = "-";
-		if (auto now = names(menu, bolts); now != shown)
-		{
-			const int error = set_config("rtx.weather.gameWeather", now.c_str());
-			say(error ? std::format("Remix refuses the weather \"{}\": {}", now, error) : std::format("weather is now \"{}\"", now),
-				error ? shared::common::LOG_TYPE::LOG_TYPE_WARN : shared::common::LOG_TYPE::LOG_TYPE_DEFAULT);
-			shown = std::move(now);
+		static int32_t last_place = -1;
+		const int32_t place = menu ? -2 : game::weather::level();
+		const bool moved = std::exchange(last_place, place) != place;
+		if (moved) {
+			race_begins();
 		}
+		if (!menu) {
+			look_where_we_are();
+		}
+		static stopwatch watch;
+		const float seconds = watch.lap();
+		if (!connect()) {
+			return;
+		}
+		bool bolts = false;
+		sky.show(names(menu, bolts), moved, seconds);
 
 		// Where the game has lightning of its own the sky flashes with it, elsewhere as often as the preset says.
 		static int from_game = -1;

@@ -254,6 +254,7 @@ namespace comp::game
 	// Every object of a level hangs in a grid of cells 256 units wide: the cell points to its first
 	// object, and each object to the next. The renderer picks what to draw from the cells ahead.
 	constexpr uint32_t ADDR_CreateObjectGrid = 0x0044AEF0u;      // (max x, max z, number of objects)
+	constexpr uint32_t RET_LevelObjectGrid = 0x00416075u;        // after its call for a race; the other is the menu's
 	constexpr uint32_t ADDR_g_objectGrid = 0x00621E9Cu;
 	constexpr uint32_t ADDR_g_objectGridWidth = 0x00622E68u;     // in cells
 	constexpr uint32_t ADDR_g_objectGridMaxZ = 0x006236C0u;      // in units
@@ -318,8 +319,65 @@ namespace comp::game
 		return true;
 	}
 
+	// Things that move about: the train, trucks, tractors, balloons.
+	inline bool id_is_mover(const int32_t id) { return (id & 0xFFF) >= 300 && (id & 0xFFF) < 350; }
+
+	// The places of effects and sounds. Those on a vehicle, such as the smoke of the tractor and the train, turn with it.
+	inline bool id_is_effect(const int32_t id) { return (id & 0xFFF) >= 350 && (id & 0xFFF) < 500; }
+
 	inline bool object_is_marker(const ign_object* o) {
-		return o->tex_page == 0 && object_is_unrotated(o) && is_marker(o->type, o->mesh);
+		return o->tex_page == 0 && (object_is_unrotated(o) || id_is_mover(o->type) || id_is_effect(o->type)) && is_marker(o->type, o->mesh);
+	}
+
+	// Under each vehicle lies a plate that reaches out beyond it. It faces the ground, so the game never draws it, but here it
+	// would be seen from the side, throw a shadow and show in reflections. The undersides of wings, floors and the like are flat
+	// and face down as well but never reach further than the rest. Gives the numbers of the plate's triangles.
+	inline std::vector<uint16_t> plate_under(const ign_mesh* mesh)
+	{
+		constexpr double FLAT = 0.999;
+		constexpr int32_t BEYOND = 2;
+		struct extent
+		{
+			int32_t lo[2] = { INT32_MAX, INT32_MAX }, hi[2] = { INT32_MIN, INT32_MIN };
+			void add(const ign_vertex& v)
+			{
+				lo[0] = std::min(lo[0], v.x); hi[0] = std::max(hi[0], v.x);
+				lo[1] = std::min(lo[1], v.z); hi[1] = std::max(hi[1], v.z);
+			}
+		} plate, rest;
+
+		std::vector<uint16_t> found;
+		const auto* v = mesh_vertices(mesh);
+		const auto* cur = static_cast<const uint8_t*>(mesh_faces(mesh));
+		for (int32_t i = 0; i < mesh->face_count; ++i)
+		{
+			const auto* f = reinterpret_cast<const ign_face_tri*>(cur);      // the flat ones begin alike
+			const uint32_t op = static_cast<uint32_t>(f->opcode) & 0xFFu;
+			if ((!face_is_textured_tri(op) && !face_is_coloured_tri(op)) || f->i0 < 0 || f->i1 < 0 || f->i2 < 0
+				|| f->i0 >= mesh->vertex_count || f->i1 >= mesh->vertex_count || f->i2 >= mesh->vertex_count) {
+				return {};
+			}
+			const auto &a = v[f->i0], &b = v[f->i1], &c = v[f->i2];
+			const double p[3] = { double(b.x - a.x), double(b.y - a.y), double(b.z - a.z) }, q[3] = { double(c.x - a.x), double(c.y - a.y), double(c.z - a.z) };
+			const double n[3] = { p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0] };
+			const bool down = n[1] < -FLAT * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+			for (const auto* corner : { &a, &b, &c }) {
+				(down ? plate : rest).add(*corner);
+			}
+			if (down) {
+				found.push_back(static_cast<uint16_t>(i));
+			}
+			cur += FACE_STRIDE[op];
+		}
+		if (found.empty() || found.size() == static_cast<size_t>(mesh->face_count)) {
+			return found;
+		}
+		for (int k = 0; k < 2; ++k) {
+			if (plate.lo[k] < rest.lo[k] - BEYOND || plate.hi[k] > rest.hi[k] + BEYOND) {
+				return found;
+			}
+		}
+		return {};
 	}
 
 	// Camera angle -> radians, with the game's own sign convention. The constant at 0x0046DC50

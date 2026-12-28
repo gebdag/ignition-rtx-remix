@@ -18,10 +18,12 @@
 // the mod replaces. Pieces are told by their shape, not by level, so the track behind the menu gets the same.
 namespace comp::game::props
 {
-	struct place { uint32_t asset; D3DMATRIX at; };          // in the piece's space, y up
+	struct place { uint32_t asset; D3DMATRIX at; };          // from the piece's first corner, y up
 	struct piece { std::vector<uint16_t> faces; std::vector<place> places; };
 
-	// Names a piece by its corners and which of them each triangle joins. Not by its textures, since the game animates those.
+	// Names a piece by its corners and which of them each triangle joins. Not by its textures, since the game animates those, and
+	// not by where its origin lies: loading a race moves that of the road and the land to the middle of their corners (0x0041AC10).
+	// Corners count from the first one, and so do the places.
 	inline uint64_t key(const ign_mesh* mesh)
 	{
 		uint64_t h = 1469598103934665603ull;
@@ -30,7 +32,7 @@ namespace comp::game::props
 		mix(mesh->face_count);
 		const auto* v = reinterpret_cast<const int32_t*>(mesh_vertices(mesh));
 		for (int32_t i = 0; i < mesh->vertex_count * 3; ++i) {
-			mix(v[i]);
+			mix(v[i] - v[i % 3]);
 		}
 		const auto* cur = static_cast<const uint8_t*>(mesh_faces(mesh));
 		for (int32_t i = 0; i < mesh->face_count; ++i)
@@ -66,7 +68,7 @@ namespace comp::game::props
 			const auto read = [&in](void* to, const size_t bytes) { return static_cast<bool>(in.read(static_cast<char*>(to), static_cast<std::streamsize>(bytes))); };
 			char magic[4]{};
 			uint32_t count[2]{};
-			if (!read(magic, 4) || memcmp(magic, "IGP1", 4) != 0 || !read(count, 8) || count[0] > 1024 || count[1] > 65536) {
+			if (!read(magic, 4) || memcmp(magic, "IGP2", 4) != 0 || !read(count, 8) || count[0] > 1024 || count[1] > 65536) {
 				return false;
 			}
 			std::unordered_map<uint64_t, piece> all;
