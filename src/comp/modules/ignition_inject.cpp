@@ -619,13 +619,16 @@ namespace comp
 	}
 
 	// Whether two triangles wind the same way as seen from the first one's front.
-	bool ignition_inject::same_side(const ffp_vertex (&a)[3], const ffp_vertex (&b)[3])
+	// Cosine of the angle between the sides that two triangles face.
+	float ignition_inject::facing(const ffp_vertex (&a)[3], const ffp_vertex (&b)[3])
 	{
 		using game::normals::vec3, game::normals::cross, game::normals::dot;
 		const auto normal = [](const ffp_vertex (&t)[3]) {
-			return cross(vec3{ t[1].x - t[0].x, t[1].y - t[0].y, t[1].z - t[0].z }, vec3{ t[2].x - t[0].x, t[2].y - t[0].y, t[2].z - t[0].z });
+			vec3 n = cross(vec3{ t[1].x - t[0].x, t[1].y - t[0].y, t[1].z - t[0].z }, vec3{ t[2].x - t[0].x, t[2].y - t[0].y, t[2].z - t[0].z });
+			game::normals::normalize(n);
+			return n;
 		};
-		return dot(normal(a), normal(b)) >= 0.0f;
+		return dot(normal(a), normal(b));
 	}
 
 	// Expands one mesh into flat-shaded, per-face-split triangles.
@@ -864,10 +867,18 @@ namespace comp
 				for (int k = 0; k < 3; ++k) {
 					t.v[k] = continue_triangle(b, p.at[k].x, p.at[k].y, p.at[k].z);
 				}
-				if (!same_side(b, t.v)) {
+				const float cosine = facing(b, t.v);
+				if (cosine < 0.0f) {
 					std::swap(t.v[1], t.v[2]);
 				}
 				tris.push_back(t);
+
+				// Where one piece lies higher than the other the strip stands upright, and may be seen from
+				// either side. Back faces are culled, so it gets both.
+				if (fabsf(cosine) < 0.9f) {
+					std::swap(t.v[1], t.v[2]);
+					tris.push_back(t);
+				}
 			}
 		}
 

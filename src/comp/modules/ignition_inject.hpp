@@ -312,7 +312,7 @@ namespace comp
 		void queue_props(IDirect3DDevice9* dev, const mesh_geometry& piece, const D3DMATRIX& world);
 		bool fill_geometry(const game::ign_mesh* mesh, bool mover, mesh_geometry& geo);
 		static ffp_vertex continue_triangle(const ffp_vertex (&t)[3], float x, float y, float z);
-		static bool same_side(const ffp_vertex (&a)[3], const ffp_vertex (&b)[3]);
+		static float facing(const ffp_vertex (&a)[3], const ffp_vertex (&b)[3]);
 		static bool extract_geometry(const game::ign_mesh* mesh, std::vector<ffp_vertex>& out,
 		                            std::vector<mesh_part>& parts,
 		                            const game::normals::field::entry* shared,
