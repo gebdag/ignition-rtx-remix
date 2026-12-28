@@ -6,6 +6,7 @@
 #include "../game/props.hpp"
 #include "../game/weather.hpp"
 #include "../game/wheels.hpp"
+#include "basic_sky.hpp"
 #include "weather.hpp"
 #include "weather_select.hpp"
 #include "overlay.hpp"
@@ -960,6 +961,39 @@ namespace comp
 				geo.positions[i * 3 + a] = p[a];
 				geo.bbox_min[a] = std::min(geo.bbox_min[a], p[a]);
 				geo.bbox_max[a] = std::max(geo.bbox_max[a], p[a]);
+			}
+		}
+
+		// Only the front of a face is drawn. NVIDIA's version of Remix shows a face black when its normals point to the back.
+		for (size_t i = 0; i + 2 < vertices.size(); i += 3)
+		{
+			auto* v = &vertices[i];
+			const float a[3] = { v[1].x - v[0].x, v[1].y - v[0].y, v[1].z - v[0].z }, b[3] = { v[2].x - v[0].x, v[2].y - v[0].y, v[2].z - v[0].z };
+			float front[3] = { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+			const float size = sqrtf(front[0] * front[0] + front[1] * front[1] + front[2] * front[2]);
+			if (size < 1e-3f) {
+				continue;
+			}
+			float towards[3];
+			for (int k = 0; k < 3; ++k) {
+				towards[k] = (v[k].nx * front[0] + v[k].ny * front[1] + v[k].nz * front[2]) / size;
+			}
+			if (towards[0] < 0.0f && towards[1] < 0.0f && towards[2] < 0.0f) {
+				for (int k = 0; k < 3; ++k) {
+					v[k].nx = -v[k].nx; v[k].ny = -v[k].ny; v[k].nz = -v[k].nz;
+				}
+				continue;
+			}
+			for (int k = 0; k < 3; ++k)
+			{
+				constexpr float LEAST = 0.05f;
+				if (towards[k] >= 0.0f) {
+					continue;
+				}
+				const float add = (LEAST - towards[k]) / size;
+				const float n[3] = { v[k].nx + front[0] * add, v[k].ny + front[1] * add, v[k].nz + front[2] * add };
+				const float length = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+				v[k].nx = n[0] / length; v[k].ny = n[1] / length; v[k].nz = n[2] / length;
 			}
 		}
 		geo.vertices = std::move(vertices);
@@ -2853,6 +2887,13 @@ namespace comp
 		const DWORD lights = set_headlights(dev);
 
 		s_injecting = true;
+		// from the view: its last row takes the place of the camera to the origin
+		const D3DVECTOR eye{
+			-(view._41 * view._11 + view._42 * view._12 + view._43 * view._13),
+			-(view._41 * view._21 + view._42 * view._22 + view._43 * view._23),
+			-(view._41 * view._31 + view._42 * view._32 + view._43 * view._33) };
+		constexpr DWORD SUN = 40;                    // well after the headlights
+		const bool has_sun = basic_sky::draw(dev, eye, SUN);
 		for (const auto& inst : m_queue)
 		{
 			if ((inst.piece && std::ranges::all_of(inst.geometry->parts, [](const mesh_part& p) { return p.merged; }))
@@ -2909,6 +2950,9 @@ namespace comp
 
 		for (DWORD i = 0; i < lights; ++i) {
 			dev->LightEnable(i, FALSE);
+		}
+		if (has_sun) {
+			dev->LightEnable(SUN, FALSE);
 		}
 		m_state_block->Apply();
 		screen_fit::s_submitting = false;

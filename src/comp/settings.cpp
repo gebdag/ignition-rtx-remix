@@ -41,7 +41,9 @@ namespace comp::settings
 				{ "Ignition", "Music", AUDIO, "Music", "Plays the soundtrack from the MUSIC folder instead of a CD.", toggle, restart, 1 },
 				{ "Ignition", "MusicVolume", AUDIO, "Music volume", "", number, at_once, 100, 0, 100, "%.0f" },
 
-				{ "Weather", "Enabled", SKY, "Dynamic weather", "Controls the Remix Plus sky from the game.", toggle, at_once, 1 },
+				{ "Weather", "Enabled", SKY, "Dynamic weather", "Changes the sky with the weather and time of day in the game.", toggle, at_once, 1 },
+				{ "Weather", "BuiltInSky", SKY, "Built-in sky", "Sky, sun and moon for versions of Remix without the Numos sky. Automatic uses it when Numos is not active.",
+					whole, at_once, 0, 0, 2, "%.0f", "Automatic\0On\0Off\0" },
 				{ "Weather", "SelectScreen", SKY, "Selection screens", "Adds screens for time of day and weather to the game's menu before a race.", toggle, at_once, 1 },
 				{ "Weather", "TimeOfDay", SKY, "Time of day", "The selection screen resets this to Day.", whole, at_once, 0, 0, 2, "%.0f", "Day\0Sunset\0Night\0" },
 				{ "Weather", "RaceWeather", SKY, "Race weather", "The selection screen resets this to Default, the track's own weather.", whole, at_once, 0, 0, 3, "%.0f",

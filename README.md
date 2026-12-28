@@ -29,11 +29,12 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 - Optional HUD filtering (`SmoothUI`)
 - Settings menu with F4. Changes apply right away and are only written to `remix-comp-proxy.ini` with the "Save to ini" button
 
-**Time of day and weather** (requires Remix Plus)
+**Time of day and weather**
 - Two new screens before a race, in the style of the game's menu: time of day (day, sunset, night) and weather (default, clear, fog, storm). Both start on the game's default (`SelectScreen`)
 - Car headlights and tail lights at night, in fog and in storms (`Headlights`)
 - The sky follows the game's own weather: thunderstorms in Canada, snow in Austria, wind in the USA. The Caribbean, Brazil and Japan get a passing thunderstorm (`Storm_<level>`)
-- Weather presets for every track and the menu
+- Weather presets for every track and the menu, for the Numos sky of Remix Plus
+- Built-in sky with sun, moon, stars, clouds and fog for standard RTX Remix, or when Numos is switched off (`BuiltInSky`)
 
 **Audio**
 - Fixed audio stutter (`SteadySound`)
@@ -43,7 +44,7 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 
 - Ignition (tested with the GOG version; you must own the game, no game files are included)
 - [RTX Remix runtime](https://github.com/NVIDIAGameWorks/rtx-remix/releases). I recommend
-  [Remix Plus](https://github.com/RemixProjGroup/dxvk-remix/releases) for the Numos sky implementation
+  [Remix Plus](https://github.com/RemixProjGroup/dxvk-remix/releases) for the Numos sky implementation. Standard RTX Remix works too and uses the mod's built-in sky
 - [nGlide](https://www.zeus-software.com/downloads/nglide) 3dfx Glide wrapper (not included, install it from the official site)
 - An RTX GPU
 
@@ -57,7 +58,7 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 6. Go to the `BALTAZAR\DATA` folder.
 7. Make backup copies of `DEFAULT2.PSQ` and `TEST2.PFM` and rename the files `DEFAULT.PSQ` and `TEST.PFM` respectively.
 8. Set graphics options via the nGlide Configurator (Start menu > nGlide > nGlide Configurator).
-9. Add `rtx.sceneScale = 0.2176` to `rtx.conf`. One metre is 21.76 units in this game. For time of day and weather with Remix Plus, also add `exposeRemixApi = True` to `.trex\bridge.conf`.
+9. Add `rtx.sceneScale = 0.2176` to `rtx.conf`. One metre is 21.76 units in this game. Also add `exposeRemixApi = True` to `.trex\bridge.conf`. The Numos sky needs it for time of day and weather, the built-in sky for darker nights and storms.
 10. Start the game via `Ign_3dfx.exe`. Press F4 to change settings.
 
 ## Building

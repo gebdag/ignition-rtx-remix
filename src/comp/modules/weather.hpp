@@ -9,6 +9,16 @@ namespace comp::weather
 	enum class daytime { day, sunset, night };
 	enum class sky { standard, clear, fog, storm };
 
+	// What the sky looks like, whichever version of Remix has to show it.
+	enum class look { usual, clear, fog, storm, snow, wind };
+	struct scene
+	{
+		daytime time = daytime::day;
+		look what = look::usual;
+		int32_t level = 0;
+		bool operator==(const scene&) const = default;
+	};
+
 	daytime chosen_time();
 	sky chosen_sky();
 

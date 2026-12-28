@@ -1,6 +1,7 @@
 #include "std_include.hpp"
 #include "weather.hpp"
 
+#include "basic_sky.hpp"
 #include "../game/game.hpp"
 #include "../game/weather.hpp"
 #include "comp/settings.hpp"
@@ -11,8 +12,8 @@ namespace comp::weather
 	{
 		/*
 		 * The little of the Remix API this needs, for Remix Plus's version of it (0.1000). Its table of functions differs from
-		 * NVIDIA's, which has neither game values nor a sky, so the table is only used if it is filled the way Remix Plus's is:
-		 * calling the wrong entry would unbalance the stack.
+		 * NVIDIA's, which has neither game values nor a sky. Each is told by which of its entries are filled: calling the wrong one
+		 * would unbalance the stack.
 		 */
 		using set_fn = int(__stdcall*)(const char* key, const char* value);
 
@@ -22,6 +23,7 @@ namespace comp::weather
 		constexpr uint64_t API_VERSION = 1000ull << 16;
 		constexpr size_t TABLE_ROOM = 256, SET_CONFIG = 12, SET_GAME_VALUE = 36;
 		constexpr size_t FILLED[] = { 1, 2, 3, 5, 7, 8, 10, 11, SET_CONFIG, SET_GAME_VALUE }, EMPTY[] = { 4, 6, 9 };
+		constexpr size_t STANDARD_SET_CONFIG = 10, STANDARD_FILLED[] = { 1, 2, 3, 4, 6, 7, 8, 9, STANDARD_SET_CONFIG }, STANDARD_EMPTY[] = { 5, 36, 40 };
 
 		// The game must have a device and be drawing before anything may be sent.
 		constexpr int FIRST_TRY = 60, BETWEEN_TRIES = 120, TRIES = 5;
@@ -33,11 +35,12 @@ namespace comp::weather
 			shared::common::log("Weather", text, type, true);
 		}
 
+		// Whether Remix Plus's weather can be told what to show.
 		bool connect()
 		{
 			static int frame = 0, tries = 0;
 			if (set_config) {
-				return true;
+				return set_game_value != nullptr;
 			}
 			if (tries >= TRIES || ++frame < FIRST_TRY + tries * BETWEEN_TRIES) {
 				return false;
@@ -48,7 +51,7 @@ namespace comp::weather
 			const auto init = module ? reinterpret_cast<init_fn>(GetProcAddress(module, "remixapi_InitializeLibrary")) : nullptr;
 			if (!init) {
 				tries = TRIES;
-				say("Remix API not available, dynamic weather disabled", shared::common::LOG_TYPE::LOG_TYPE_WARN);
+				say("Remix API not available, using the built-in sky", shared::common::LOG_TYPE::LOG_TYPE_WARN);
 				return false;
 			}
 
@@ -64,12 +67,21 @@ namespace comp::weather
 				return false;
 			}
 			const auto filled = [&](const size_t i) { return table[i] != nullptr; };
+			if (std::ranges::all_of(STANDARD_FILLED, filled) && std::ranges::none_of(STANDARD_EMPTY, filled))
+			{
+				set_config = reinterpret_cast<set_fn>(table[STANDARD_SET_CONFIG]);
+				set_config("rtx.suppressLightKeeping", "True");
+				basic_sky::runtime_is(basic_sky::runtime::standard);
+				say("connected to the Remix API of standard RTX Remix", shared::common::LOG_TYPE::LOG_TYPE_GREEN);
+				return false;
+			}
 			if (!std::ranges::all_of(FILLED, filled) || std::ranges::any_of(EMPTY, filled))
 			{
 				tries = TRIES;
-				say("this version of Remix has no weather system, dynamic weather disabled", shared::common::LOG_TYPE::LOG_TYPE_WARN);
+				say("unknown version of the Remix API, using the built-in sky", shared::common::LOG_TYPE::LOG_TYPE_WARN);
 				return false;
 			}
+			basic_sky::runtime_is(basic_sky::runtime::plus);
 			set_config = reinterpret_cast<set_fn>(table[SET_CONFIG]);
 			set_game_value = reinterpret_cast<set_fn>(table[SET_GAME_VALUE]);
 			// Remix keeps a light that is switched off, which would leave the headlights on after a change of the weather.
@@ -159,45 +171,52 @@ namespace comp::weather
 			underway = underway || (at > DRIVING && at < LAST_BIT && !in_own_storm() && !in_games_own());
 		}
 
-		// The names Remix looks for among the presets' bindings, the most particular first.
-		std::string names(const bool menu, bool& bolts)
+		scene scene_now(const bool menu)
 		{
 			namespace wx = game::weather;
-			bolts = false;
-			const int32_t level = menu ? 0 : wx::level();              // Canada is behind the menu
-			if (level < 0) {
+			if (menu) {
+				return {};                                             // Canada is behind the menu
+			}
+			const auto kind = wx::of_level();
+			const auto what = [&]
+			{
+				switch (chosen_sky())
+				{
+				case sky::clear: return look::clear;
+				case sky::fog: return look::fog;
+				case sky::storm: return kind == wx::kind::snow ? look::snow : look::storm;
+				default: break;
+				}
+				if (!enabled() || !underway) {
+					return look::usual;
+				}
+				if (in_games_own()) {
+					return kind == wx::kind::rain ? look::storm : kind == wx::kind::snow ? look::snow : look::wind;
+				}
+				return in_own_storm() ? look::storm : look::usual;
+			};
+			return { chosen_time(), what(), wx::level() };
+		}
+
+		// The names Remix looks for among the presets' bindings, the most particular first.
+		std::string names(const scene& now, const bool menu)
+		{
+			if (now.level < 0) {
 				return "";
 			}
-			const std::string name = wx::LEVEL_NAMES[level];
+			const std::string name = game::weather::LEVEL_NAMES[now.level];
 			if (menu) {
 				return "menu," + name;
 			}
-			const auto kind = wx::of_level();
-			switch (chosen_sky())
-			{
-			case sky::clear:
-				return std::format("{}_clear,clear,{}", name, name);
-			case sky::fog:
-				return std::format("{}_fog,fog,{}", name, name);
-			case sky::storm:
-				bolts = kind == wx::kind::rain;
-				return kind == wx::kind::snow ? std::format("{}_snow,snow,{}", name, name) : std::format("{}_storm,storm,{}", name, name);
-			default:
-				break;
-			}
-			if (!underway) {
-				return name;
-			}
-			if (in_games_own())
-			{
-				bolts = kind == wx::kind::rain;
-				const char* what = bolts ? "storm" : kind == wx::kind::snow ? "snow" : "wind";
-				return std::format("{}_{},{},{}", name, what, what, name);
-			}
-			if (in_own_storm()) {
-				return std::format("{}_storm,storm,{}", name, name);
-			}
-			return name;
+			constexpr const char* WHAT[] = { "", "clear", "fog", "storm", "snow", "wind" };
+			const char* what = WHAT[static_cast<size_t>(now.what)];
+			return now.what == look::usual ? name : std::format("{}_{},{},{}", name, what, what, name);
+		}
+
+		// Whether the game has lightning of its own right now.
+		bool has_bolts(const scene& now)
+		{
+			return now.what == look::storm && game::weather::of_level() == game::weather::kind::rain;
 		}
 
 		bool set(const char* key, const std::string& value)
@@ -359,10 +378,9 @@ namespace comp::weather
 	void level_loading()
 	{
 		race_begins();
-		if (enabled() && set_config)
+		if (enabled() && set_game_value)
 		{
-			bool bolts = false;
-			shown.show(names(false, bolts), true, 0.0f);
+			shown.show(names(scene_now(false), false), true, 0.0f);
 			show_time(chosen_time());
 		}
 	}
@@ -371,16 +389,8 @@ namespace comp::weather
 	{
 		static int32_t last_place = -1;
 		static bool showing = false;
-		if (!enabled())
-		{
-			// Switched off in the menu: Remix would keep the last weather.
-			if (std::exchange(showing, false)) {
-				shown.show("", true, 0.0f);
-				show_time(daytime::day);
-				last_place = -1;
-			}
-			return;
-		}
+		static stopwatch watch;
+		const float seconds = watch.lap();
 		const int32_t place = menu ? -2 : game::weather::level();
 		const bool moved = std::exchange(last_place, place) != place;
 		if (moved) {
@@ -389,21 +399,30 @@ namespace comp::weather
 		if (!menu) {
 			look_where_we_are();
 		}
-		static stopwatch watch;
-		const float seconds = watch.lap();
-		if (!connect()) {
+		const bool plus = connect();
+		const auto now = scene_now(menu);
+		basic_sky::update(now, moved, seconds, set_config ? [](const char* key, const std::string& value) { set(key, value); }
+			: std::function<void(const char*, const std::string&)>{});
+		if (!plus) {
 			return;
 		}
-		bool bolts = false;
-		showing = true;
-		shown.show(names(menu, bolts), moved, seconds);
-		show_time(menu ? daytime::day : chosen_time());
+		if (!enabled())
+		{
+			// Switched off in the menu: Remix would keep the last weather.
+			if (std::exchange(showing, false)) {
+				shown.show("", true, 0.0f);
+				show_time(daytime::day);
+			}
+			return;
+		}
+		shown.show(names(now, menu), moved || !std::exchange(showing, true), seconds);
+		show_time(now.time);
 
 		// Where the game has lightning of its own the sky flashes with it, elsewhere as often as the preset says.
 		static int from_game = -1;
-		if (const int now = bolts; now != from_game) {
-			set_game_value("__sky.lightningFromGame", now ? "1" : "0");
-			from_game = now;
+		if (const int bolts = has_bolts(now); bolts != from_game) {
+			set_game_value("__sky.lightningFromGame", bolts ? "1" : "0");
+			from_game = bolts;
 		}
 		if (!menu)
 		{
