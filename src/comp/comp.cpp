@@ -79,10 +79,6 @@ namespace comp
 
 	void main()
 	{
-		// #Step 2: init remix api if you want to use it or comment it otherwise
-		// Requires "exposeRemixApi = True" in the "bridge.conf" that is located in the .trex folder
-		shared::common::remix_api::initialize(nullptr, nullptr, nullptr, false);
-
 		// Core modules
 		shared::common::loader::module_loader::register_module(std::make_unique<tracer>());
 		shared::common::loader::module_loader::register_module(std::make_unique<imgui>());

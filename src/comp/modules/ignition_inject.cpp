@@ -2,6 +2,10 @@
 
 #include "ignition_inject.hpp"
 #include "../game/aerial.hpp"
+#include "../game/props.hpp"
+#include "../game/weather.hpp"
+#include "../game/wheels.hpp"
+#include "weather.hpp"
 #include "overlay.hpp"
 #include "screen_fit.hpp"
 #include "comp/game/outline.hpp"
@@ -563,6 +567,10 @@ namespace comp
 			if (geo.vertex_buffer) geo.vertex_buffer->Release();
 		}
 		m_geometry.clear();
+		for (auto& [asset, geo] : m_stand_ins) {
+			if (geo.vertex_buffer) geo.vertex_buffer->Release();
+		}
+		m_stand_ins.clear();
 
 		for (auto& [id, tex] : m_textures) {
 			if (tex) tex->Release();
@@ -633,7 +641,8 @@ namespace comp
 	// computes world Y as (object.y - vertex.y).
 	bool ignition_inject::extract_geometry(const game::ign_mesh* mesh, std::vector<ffp_vertex>& out,
 	                                       std::vector<mesh_part>& parts,
-	                                       const game::normals::field::entry* shared)
+	                                       const game::normals::field::entry* shared,
+	                                       const std::vector<uint16_t>* leave_out)
 	{
 		const auto verts = game::mesh_vertices(mesh);
 		const auto face_base = static_cast<const uint8_t*>(game::mesh_faces(mesh));
@@ -651,6 +660,15 @@ namespace comp
 			return true;
 		}
 
+		if (game::weather::is_drops(mesh))
+		{
+			// Snow is sprites and leaves nothing here.
+			const int32_t colour = game::weather::build_rain(mesh, out);
+			const game::face_material thin{ game::face_blend::alpha, 0x50, false };
+			parts.push_back({ 0, game::get_color_table()[colour & 0xFF] & 0x00FFFFFFu, false, thin, NO_TILE, 0, static_cast<uint32_t>(out.size() / 3) });
+			return !out.empty();
+		}
+
 		// Gathered first, then sorted by selector so that each texture becomes one draw.
 		struct pending_tri
 		{
@@ -661,6 +679,7 @@ namespace comp
 			int32_t src_index[3];             // mesh vertex indices, for sharing normals
 			ffp_vertex v[3];
 			int32_t tile;                     // NO_TILE unless the UVs sit inside one frame
+			bool left_out;                    // part of something that is replaced
 		};
 
 		// The 64x64 frame a triangle's UVs sit inside, or NO_TILE when they span more than one.
@@ -800,6 +819,23 @@ namespace comp
 			return false;
 		}
 
+		// Marked first and dropped at the end: the normals and the covers of slits count all of them. A cover
+		// is a copy of the triangle it is beside, so it goes with it.
+		if (leave_out) {
+			for (const auto i : *leave_out) {
+				if (i < tris.size()) {
+					tris[i].left_out = true;
+				}
+			}
+		}
+
+		// Lightning is a light, and Remix takes additive surfaces for that.
+		if (game::weather::is_bolt(mesh)) {
+			for (auto& t : tris) {
+				t.material = { game::face_blend::additive, 0xFF, false };
+			}
+		}
+
 		// Ignition stores no normals, and flat shading shows every triangle of the terrain. A mesh that
 		// is part of the scenery takes the normals it shares with its neighbours; anything else is
 		// smoothed on its own.
@@ -855,6 +891,11 @@ namespace comp
 			                   t.textured, t.tex_sel, t.tile, t.colour };
 		};
 
+		std::erase_if(tris, [](const pending_tri& t) { return t.left_out; });
+		if (tris.empty()) {
+			return false;
+		}
+
 		std::stable_sort(tris.begin(), tris.end(), [&](const pending_tri& a, const pending_tri& b) {
 			return part_key(a) < part_key(b);
 		});
@@ -884,8 +925,21 @@ namespace comp
 		if (!shared) {
 			shared = m_menu_normals.find(mesh);
 		}
-		if (!extract_geometry(mesh, vertices, parts, shared)) {
-			return false;
+		geo.props = track_props().find(mesh);
+		if (!extract_geometry(mesh, vertices, parts, shared, geo.props ? &geo.props->faces : nullptr))
+		{
+			if (!geo.props) {
+				return false;
+			}
+			// Nothing but things that are replaced, as every traffic cone is.
+			if (geo.vertex_buffer) {
+				geo.vertex_buffer->Release();
+				geo.vertex_buffer = nullptr;
+			}
+			geo.vertex_count = geo.triangle_count = 0;
+			geo.parts.clear();
+			geo.positions.clear();
+			return true;
 		}
 
 		const auto bytes = static_cast<UINT>(vertices.size() * sizeof(ffp_vertex));
@@ -1499,7 +1553,7 @@ namespace comp
 		game::for_each_placed_object([&](const game::ign_object* o)
 		{
 			const auto* mesh = o->mesh;
-			if (mesh && game::object_is_unrotated(o) && !game::aerial::is(mesh)
+			if (mesh && game::object_is_unrotated(o) && !game::aerial::is(mesh) && !game::weather::is_drops(mesh)
 				&& mesh->vertex_count > 0 && mesh->vertex_count <= MAX_SANE_VERTICES
 				&& mesh->face_count > 0 && mesh->face_count <= MAX_SANE_FACES) {
 				pieces.push_back({ mesh, { o->pos_x, o->pos_y, o->pos_z }, game::object_is_ground(o) });
@@ -1518,6 +1572,85 @@ namespace comp
 				pieces.size(), m_level_normals.patches()),
 				shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
 		}
+	}
+
+	// The mod's list of things on the tracks that it replaces.
+	const game::props::file& ignition_inject::track_props()
+	{
+		static const auto list = [] {
+			game::props::file f;
+			if (!shared::common::config::get().get_bool("Ignition", "ReplaceProps", true)) {
+				return f;
+			}
+			std::error_code error;
+			const auto mods = std::filesystem::path(shared::globals::root_path) / "rtx-remix" / "mods";
+			for (std::filesystem::directory_iterator i(mods, error), end; !error && i != end; i.increment(error))
+			{
+				if (f.open(i->path() / "props.bin")) {
+					shared::common::log("Ignition", std::format("{} kinds of things to replace in {} pieces of track", f.assets(), f.size()),
+						shared::common::LOG_TYPE::LOG_TYPE_GREEN, true);
+					break;
+				}
+			}
+			return f;
+		}();
+		return list;
+	}
+
+	void ignition_inject::queue_props(IDirect3DDevice9* dev, const game::props::piece& piece, const D3DMATRIX& world)
+	{
+		for (const auto& p : piece.places)
+		{
+			auto& geo = m_stand_ins[p.asset];
+			if (!geo.vertex_buffer)
+			{
+				const auto corners = game::props::stand_in(p.asset);
+				std::vector<ffp_vertex> v;
+				for (const auto& c : corners) {
+					v.push_back({ c[0], c[1], c[2], 0.0f, 1.0f, 0.0f, 0.0f, 0.0f });
+				}
+				const auto bytes = static_cast<UINT>(v.size() * sizeof(ffp_vertex));
+				void* dst = nullptr;
+				if (FAILED(dev->CreateVertexBuffer(bytes, D3DUSAGE_WRITEONLY, 0, D3DPOOL_MANAGED, &geo.vertex_buffer, nullptr))
+					|| FAILED(geo.vertex_buffer->Lock(0, bytes, &dst, 0)))
+				{
+					++m_vb_create_failed;
+					if (geo.vertex_buffer) {
+						geo.vertex_buffer->Release();
+						geo.vertex_buffer = nullptr;
+					}
+					continue;
+				}
+				memcpy(dst, v.data(), bytes);
+				geo.vertex_buffer->Unlock();
+				geo.vertex_count = static_cast<uint32_t>(v.size());
+				geo.triangle_count = geo.vertex_count / 3;
+				geo.parts = { { 0, 0x00FFFFFFu, false, { game::face_blend::opaque, 0xFF, false }, NO_TILE, 0, geo.triangle_count } };
+			}
+			D3DMATRIX at{};
+			for (int r = 0; r < 4; ++r) {
+				for (int c = 0; c < 4; ++c) {
+					at.m[r][c] = p.at.m[r][0] * world.m[0][c] + p.at.m[r][1] * world.m[1][c] + p.at.m[r][2] * world.m[2][c] + p.at.m[r][3] * world.m[3][c];
+				}
+			}
+			m_queue.push_back({ &geo, at, 0, false, true });
+		}
+	}
+
+	// Whether replacements for the cars are installed: their package brings outlines.bin.
+	bool ignition_inject::cars_replaced()
+	{
+		static const bool found = [] {
+			std::error_code error;
+			const auto mods = std::filesystem::path(shared::globals::root_path) / "rtx-remix" / "mods";
+			for (std::filesystem::directory_iterator i(mods, error), end; !error && i != end; i.increment(error)) {
+				if (std::error_code none; std::filesystem::exists(i->path() / "outlines.bin", none)) {
+					return true;
+				}
+			}
+			return false;
+		}();
+		return found;
 	}
 
 	void ignition_inject::capture_scene()
@@ -1599,7 +1732,7 @@ namespace comp
 			for (int32_t i = 0; i < scene->object_count; ++i)
 			{
 				const auto obj = objects[i];
-				if (obj && obj->mesh && game::object_is_unrotated(obj) && !m_level_normals.knows(obj->mesh) && !game::aerial::is(obj->mesh)
+				if (obj && obj->mesh && game::object_is_unrotated(obj) && !m_level_normals.knows(obj->mesh) && !game::aerial::is(obj->mesh) && !game::weather::is_drops(obj->mesh)
 					&& obj->mesh->vertex_count > 0 && obj->mesh->vertex_count <= MAX_SANE_VERTICES
 					&& obj->mesh->face_count > 0 && obj->mesh->face_count <= MAX_SANE_FACES) {
 					smooth_level();
@@ -1627,13 +1760,15 @@ namespace comp
 				continue;
 			}
 
-			const auto mesh = obj->mesh;
+			game::wheels::steering steering;
+			const auto mesh = const_cast<game::ign_mesh*>(game::wheels::straight(obj->mesh, cars_replaced(), steering));
 			if (mesh->vertex_count <= 0 || mesh->vertex_count > MAX_SANE_VERTICES
 				|| mesh->face_count <= 0 || mesh->face_count > MAX_SANE_FACES) {
 				++m_obj_insane_counts;
 				continue;
 			}
-			if (game::object_is_marker(obj)) {
+			const bool drops = game::weather::is_drops(mesh);
+			if (!drops && game::object_is_marker(obj)) {
 				continue;
 			}
 
@@ -1641,12 +1776,16 @@ namespace comp
 			collect_sprites(obj, world);
 
 			const auto geo = geometry_for(dev, mesh);
-			if (!geo || !geo->triangle_count) {
+			if (!geo || (!geo->triangle_count && !geo->props)) {
 				++m_obj_extract_failed;
+			}
+			if (geo && geo->props) {
+				queue_props(dev, *geo->props, world);
 			}
 
 			if (geo && geo->triangle_count) {
-				m_queue.push_back({ geo, world, obj->tex_page, !game::object_is_unrotated(obj) });
+				m_queue.push_back({ geo, world, obj->tex_page, !game::object_is_unrotated(obj), drops });
+				m_queue.back().steering = steering;
 			}
 		}
 	}
@@ -1698,6 +1837,9 @@ namespace comp
 		for (const auto& i : m_menu.instances)
 		{
 			const auto geo = geometry_for(dev, i.mesh);
+			if (geo && geo->props) {
+				queue_props(dev, *geo->props, i.world);
+			}
 			if (geo && geo->triangle_count) {
 				m_queue.push_back({ geo, i.world, 0, i.type == menu_scene::kind::car,
 				                    i.type == menu_scene::kind::loose, i.tex_base });
@@ -2383,6 +2525,29 @@ namespace comp
 		}
 	}
 
+	void ignition_inject::add_own_rain(IDirect3DDevice9* dev)
+	{
+		namespace rain = game::weather::own_rain;
+		const auto* mesh = rain::fill(comp::weather::own_rain());
+		if (mesh->face_count <= 0) {
+			return;
+		}
+		const auto* geo = geometry_for(dev, const_cast<game::ign_mesh*>(mesh));
+		if (!geo || !geo->triangle_count) {
+			return;
+		}
+		const double fallen = std::fmod(static_cast<double>(GetTickCount64()) / 1000.0 * rain::FALL, rain::HEIGHT);
+		for (int i = 0; i < 9; ++i)
+		{
+			D3DMATRIX world{};
+			world._11 = world._22 = world._33 = world._44 = 1.0f;
+			world._41 = static_cast<float>((std::floor(m_scene.cam_x / rain::SQUARE) + i % 3 - 1) * rain::SQUARE);
+			world._42 = static_cast<float>(m_scene.cam_y - rain::HEIGHT / 2 - fallen);
+			world._43 = static_cast<float>((std::floor(m_scene.cam_z / rain::SQUARE) + i / 3 - 1) * rain::SQUARE);
+			m_queue.push_back({ geo, world, 0, false, true });
+		}
+	}
+
 	void ignition_inject::submit(IDirect3DDevice9* dev)
 	{
 		D3DMATRIX view{}, projection{};
@@ -2400,6 +2565,15 @@ namespace comp
 		// The lean first, since it changes how deep the body sits.
 		limit_body_lean();
 		apply_ground_lift();
+		// Last, since both know a car by its wheels all standing alike.
+		for (auto& i : m_queue) {
+			game::wheels::turn(i.world, i.steering);
+			i.steering = {};
+		}
+		if (!m_menu_shown) {
+			add_own_rain(dev);
+		}
+		comp::weather::update(m_menu_shown);
 
 		// nGlide owns the device for the rest of the frame, so every state this replay
 		// touches is captured and put back afterwards.

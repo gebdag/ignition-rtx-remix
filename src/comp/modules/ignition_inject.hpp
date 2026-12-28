@@ -3,6 +3,8 @@
 #include "menu_scene.hpp"
 #include "overlay.hpp"
 #include "comp/game/normals.hpp"
+#include "comp/game/props.hpp"
+#include "comp/game/wheels.hpp"
 
 namespace comp
 {
@@ -100,6 +102,10 @@ namespace comp
 		// Called from the TransformAllObjects detour, once the object list has been streamed
 		// for this pass and before anything is projected.
 		void capture_scene();
+		static bool cars_replaced();
+		static const game::props::file& track_props();
+		void queue_props(IDirect3DDevice9* dev, const game::props::piece& piece, const D3DMATRIX& world);
+		void add_own_rain(IDirect3DDevice9* dev);
 
 		// Called from the proxy's BeginScene, immediately after the real BeginScene succeeds.
 		//
@@ -171,6 +177,9 @@ namespace comp
 			uint64_t signature;
 			std::vector<mesh_part> parts;
 
+			// The things in it that are replaced, and so are not part of the buffer.
+			const game::props::piece* props;
+
 			// Object-space positions in vertex-buffer order, three per triangle, kept so the
 			// ground probe can work on the CPU. Positions only -- normals and UVs are not needed
 			// and would triple the memory.
@@ -197,6 +206,9 @@ namespace comp
 
 			// 0x00RRGGBB in place of the parts' own, or -1.
 			int32_t colour = -1;
+
+			// How far a front wheel is turned; `world` does not have it yet.
+			game::wheels::steering steering;
 		};
 
 		// One sprite, anchored in world space. Sprites cannot live in the per-mesh cache: they are
@@ -273,7 +285,8 @@ namespace comp
 		static bool same_side(const ffp_vertex (&a)[3], const ffp_vertex (&b)[3]);
 		static bool extract_geometry(const game::ign_mesh* mesh, std::vector<ffp_vertex>& out,
 		                            std::vector<mesh_part>& parts,
-		                            const game::normals::field::entry* shared);
+		                            const game::normals::field::entry* shared,
+		                            const std::vector<uint16_t>* leave_out);
 		void smooth_level();
 
 		// Textures arrive before a device exists, so the raw 8bpp page is kept and converted on
@@ -322,6 +335,7 @@ namespace comp
 		std::unordered_set<const game::ign_object*> m_queued_objects;
 
 		std::unordered_map<game::ign_mesh*, mesh_geometry> m_geometry;
+		std::unordered_map<uint32_t, mesh_geometry> m_stand_ins;        // by asset, see game/props.hpp
 		game::normals::field m_level_normals, m_menu_normals;
 
 		std::vector<sprite_instance> m_sprites;

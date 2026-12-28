@@ -28,6 +28,10 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 - Path traced menu: the race playing behind it, originally a 17 fps recording of flat triangles, is rebuilt in 3D and moves at the full frame rate, and so are the cars in the car selection, while their buttons stay the flat 2D of the game (`MenuScene=0` plays the recording)
 - Sound without the hitches of a missing music CD and of slow frames (`SteadySound=0` leaves it to the game)
 - The music, from the `MUSIC` folder of the GOG version instead of a CD (`Music`, `MusicVolume`)
+- Canada's rain, lines in the original, drawn as thin strips, and its lightning bolts give light
+- Weather with Remix Plus: the sky follows the game's own weather (Canada's thunderstorm, Austria's snow, the wind in the USA), every level and the menu have a preset of their own, and the Caribbean, Brazil and Japan get a passing thunderstorm that the game never had (`[Weather]` in `remix-comp-proxy.ini`)
+- Trees, palms, cacti, jungle plants, traffic cones, street lamps and start gates can be replaced, though the game has them baked into its tracks (`ReplaceProps`)
+- Front wheels are drawn as one shape and turned, instead of a new shape for every steering angle, so a replacement mod needs one entry for each
 - F4 debug overlay (ImGui)
 
 ## Requirements
@@ -48,7 +52,7 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 6. Go to the `BALTAZAR\DATA` folder.
 7. Make backup copies of `DEFAULT2.PSQ` and `TEST2.PFM` and rename the files `DEFAULT.PSQ` and `TEST.PFM` respectively.
 8. Set graphics options via the nGlide Configurator (Start menu > nGlide > nGlide Configurator).
-9. Add `rtx.sceneScale = 0.2176` to `rtx.conf`. One metre is 21.76 units in this game.
+9. Add `rtx.sceneScale = 0.2176` to `rtx.conf`. One metre is 21.76 units in this game. For the weather, which needs Remix Plus, also add `exposeRemixApi = True` to `.trex\bridge.conf`.
 10. Set options for increased refresh rate (default 2x speed) or smoothed normals (default on) in `remix-comp-proxy.ini`.
 11. Start the game via `Ign_3dfx.exe`.
 
