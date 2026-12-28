@@ -3,7 +3,7 @@
 
 #include "../game/game.hpp"
 #include "../game/weather.hpp"
-#include "shared/common/config.hpp"
+#include "comp/settings.hpp"
 
 namespace comp::weather
 {
@@ -81,18 +81,24 @@ namespace comp::weather
 
 		const stretch& storm(const int32_t level)
 		{
-			static const auto all = [] {
-				std::array<stretch, game::weather::LEVELS> s{};
-				for (int32_t i = 0; i < game::weather::LEVELS; ++i)
+			static std::array<stretch, game::weather::LEVELS> all;
+			static uint32_t seen = ~0u;
+			if (std::exchange(seen, settings::changes()) != settings::changes())
+			{
+				all = {};
+				for (const auto& o : settings::all())
 				{
-					const auto text = shared::common::config::get().get_string("Weather", (std::string("Storm_") + game::weather::LEVEL_NAMES[i]).c_str(), "");
-					float from = 0.0f, to = 0.0f;
-					if (sscanf_s(text.c_str(), "%f-%f", &from, &to) == 2 && from >= 0.0f && to <= 100.0f && from < to) {
-						s[static_cast<size_t>(i)] = { from / 100.0f, to / 100.0f };
+					const std::string_view key = o.key;
+					for (size_t i = 0; i < all.size(); ++i)
+					{
+						float from = 0.0f, to = 0.0f;
+						if (key == std::string("Storm_") + game::weather::LEVEL_NAMES[i]
+							&& sscanf_s(o.words.c_str(), "%f-%f", &from, &to) == 2 && from >= 0.0f && to <= 100.0f && from < to) {
+							all[i] = { from / 100.0f, to / 100.0f };
+						}
 					}
 				}
-				return s;
-			}();
+			}
 			return all[static_cast<size_t>(level)];
 		}
 
@@ -125,8 +131,7 @@ namespace comp::weather
 
 		bool enabled()
 		{
-			static const bool on = shared::common::config::get().get_bool("Weather", "Enabled", true);
-			return on;
+			return settings::on(settings::weather);
 		}
 
 		// Whether they are where the game has its weather.
@@ -188,7 +193,7 @@ namespace comp::weather
 		public:
 			void show(const std::string& name, const bool at_once, const float seconds)
 			{
-				static const float FADE = shared::common::config::get().get_float("Weather", "FadeSeconds", 6.0f);
+				const float FADE = settings::value(settings::weather_fade);
 				if (at_once || m_share < 0.0f || FADE <= 0.0f)
 				{
 					if (name != m_to) {
@@ -279,10 +284,17 @@ namespace comp::weather
 
 	void update(const bool menu)
 	{
-		if (!enabled()) {
+		static int32_t last_place = -1;
+		static bool showing = false;
+		if (!enabled())
+		{
+			// Switched off in the menu: Remix would keep the last weather.
+			if (std::exchange(showing, false)) {
+				sky.show("", true, 0.0f);
+				last_place = -1;
+			}
 			return;
 		}
-		static int32_t last_place = -1;
 		const int32_t place = menu ? -2 : game::weather::level();
 		const bool moved = std::exchange(last_place, place) != place;
 		if (moved) {
@@ -297,6 +309,7 @@ namespace comp::weather
 			return;
 		}
 		bool bolts = false;
+		showing = true;
 		sky.show(names(menu, bolts), moved, seconds);
 
 		// Where the game has lightning of its own the sky flashes with it, elsewhere as often as the preset says.

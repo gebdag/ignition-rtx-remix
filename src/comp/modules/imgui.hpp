@@ -15,9 +15,11 @@ namespace comp
 
 		void devgui();
 		void theme();
+		void fit_screen(IDirect3DDevice9* dev);
 		bool input_message(UINT message_type, WPARAM wparam, LPARAM lparam);
 
 		bool m_initialized_device = false;
+		static inline float m_scale = 1.0f;        // over a screen of 1080 lines
 
 		Vector m_debug_vector = { 0.0f, 0.0f, 0.0f };
 		Vector m_debug_vector2 = { 0.0f, 0.0f, 0.0f };

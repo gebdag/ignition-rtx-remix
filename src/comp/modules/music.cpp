@@ -8,7 +8,7 @@
 #include "music.hpp"
 #include "comp/game/game.hpp"
 #include "comp/game/vorbis.hpp"
-#include "shared/common/config.hpp"
+#include "comp/settings.hpp"
 
 namespace comp::music
 {
@@ -32,7 +32,6 @@ namespace comp::music
 		HANDLE s_wake = nullptr;
 		std::atomic<int32_t> s_track = 1, s_position = 0;
 		std::atomic<bool> s_playing = false, s_muted = false;
-		float s_volume = 1.0f;
 
 		using mci_send_string_t = DWORD(WINAPI*)(const char*, char*, UINT, HWND);
 		mci_send_string_t s_mci_send_string = nullptr;
@@ -100,7 +99,7 @@ namespace comp::music
 						continue;
 					}
 					const size_t samples = frames * static_cast<size_t>(m_channels);
-					const float gain = s_muted ? 0.0f : s_volume * 32767.0f;
+					const float gain = s_muted ? 0.0f : settings::value(settings::music_volume) / 100.0f * 32767.0f;
 					for (size_t i = 0; i < samples; ++i) {
 						b.samples[i] = static_cast<int16_t>(std::clamp(m_mixed[i] * gain, -32768.0f, 32767.0f));
 					}
@@ -343,11 +342,9 @@ namespace comp::music
 
 	void install()
 	{
-		auto& config = shared::common::config::get();
-		if (!config.get_bool("Ignition", "Music", true)) {
+		if (!settings::on(settings::music)) {
 			return;
 		}
-		s_volume = std::clamp(config.get_float("Ignition", "MusicVolume", 100.0f), 0.0f, 100.0f) / 100.0f;
 
 		void** const slot = import_slot("winmm.dll", "mciSendStringA");
 		if (!slot) {

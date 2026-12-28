@@ -32,7 +32,10 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 - Weather with Remix Plus: the sky follows the game's own weather (Canada's thunderstorm, Austria's snow, the wind in the USA), every level and the menu have a preset of their own, and the Caribbean, Brazil and Japan get a passing thunderstorm that the game never had. A race begins in the weather of its level, and changes on the way fade (`[Weather]` in `remix-comp-proxy.ini`)
 - Trees, palms, cacti, jungle plants, traffic cones, street lamps and start gates can be replaced, though the game has them baked into its tracks (`ReplaceProps`)
 - Front wheels are drawn as one shape and turned, instead of a new shape for every steering angle, so a replacement mod needs one entry for each
-- F4 debug overlay (ImGui)
+- The whole track is drawn at all times (`WholeTrack`), joined into a few hundred draws instead of 1500 to 2700 (`MergeTrack`). Whatever a mod replaces stays a mesh of its own; set `MergeTrack=0` while capturing to get single pieces of the track
+- HDR with Remix Plus also where the HUD is marked as UI (`HdrLayer`)
+- Smoothed HUD and menus: soft or following the edges (`SmoothUI`)
+- F4 opens a menu with every option of `remix-comp-proxy.ini`, most of which take effect at once
 
 ## Requirements
 

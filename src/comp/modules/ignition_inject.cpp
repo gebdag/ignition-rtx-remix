@@ -11,7 +11,7 @@
 #include "comp/game/outline.hpp"
 #include "comp/game/silhouette.hpp"
 #include "comp/game/menu_race.hpp"
-#include "shared/common/config.hpp"
+#include "comp/settings.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -28,13 +28,11 @@ namespace comp
 		game::RunDisplayList_t o_run_display_list = nullptr;
 		game::CreateObjectGrid_t o_create_object_grid = nullptr;
 
-		// Each level makes a new one, with its scenery in it.
-		bool s_level_changed = false;
-
 		int __cdecl hk_create_object_grid(const int32_t max_x, const int32_t max_z, const int32_t objects)
 		{
-			s_level_changed = true;
-			if (reinterpret_cast<uint32_t>(_ReturnAddress()) == game::rebase(game::RET_LevelObjectGrid)) {
+			++ignition_inject::s_level;
+			ignition_inject::s_is_race = reinterpret_cast<uint32_t>(_ReturnAddress()) == game::rebase(game::RET_LevelObjectGrid);
+			if (ignition_inject::s_is_race) {
 				comp::weather::level_loading();
 			}
 			return o_create_object_grid(max_x, max_z, objects);
@@ -243,33 +241,31 @@ namespace comp
 
 		bool s_smooth_normals = true;
 		float s_smooth_cos_threshold = 0.5f;   // 60 degrees
-		bool s_ground_lift = true;
-		float s_body_lean_limit = 2.0f * 3.14159265f / 180.0f;
-		bool s_log_animation = false;
 
-		void load_smoothing_settings()
+		// Whether they are new. Remix keeps the normals it was first given, so they only change between levels.
+		bool load_smoothing_settings()
 		{
-			auto& cfg = shared::common::config::get();
-			s_smooth_normals = cfg.get_bool("Ignition", "SmoothNormals", true);
-			const float deg = cfg.get_float("Ignition", "SmoothAngleDegrees", 60.0f);
-			s_smooth_cos_threshold = cosf(deg * 3.14159265f / 180.0f) - 1e-4f;   // the limit itself is still smooth
-			s_ground_lift = cfg.get_bool("Ignition", "GroundLift", true);
-			s_body_lean_limit = cfg.get_float("Ignition", "BodyLeanLimit", 2.0f) * 3.14159265f / 180.0f;
-			s_log_animation = cfg.get_bool("Ignition", "LogAnimation", false);
+			const bool smooth = settings::on(settings::smooth_normals);
+			const float limit = cosf(settings::value(settings::smooth_angle) * 3.14159265f / 180.0f) - 1e-4f;   // the limit itself is still smooth
+			return std::exchange(s_smooth_normals, smooth) != smooth || std::exchange(s_smooth_cos_threshold, limit) != limit;
 		}
 	}
 
 	// Redirects the two render-gate comparisons at their instruction operands, so the game
 	// draws more than once per 36 Hz logic tick. See ADDR_RenderGateCmp_* for why this is the
 	// safe lever and the tick period is not.
-	void ignition_inject::patch_render_rate()
+	void ignition_inject::set_render_rate()
 	{
-		const float mult = shared::common::config::get().get_float("Ignition", "RenderRateMultiplier", 1.0f);
-		if (mult <= 1.0f) {
+		const float mult = settings::value(settings::render_rate);
+		static bool tried = false;
+		if ((mult <= 1.0f && !tried) || s_render_gate == 1.0 / static_cast<double>(mult)) {
 			return;
 		}
 
 		s_render_gate = 1.0 / static_cast<double>(mult);
+		if (std::exchange(tried, true)) {
+			return;
+		}
 
 		for (const uint32_t site : { game::ADDR_RenderGateCmp_Delta, game::ADDR_RenderGateCmp_Tick })
 		{
@@ -299,16 +295,12 @@ namespace comp
 
 	bool ignition_inject::suppress_game_raster()
 	{
-		static const bool on =
-			shared::common::config::get().get_bool("Ignition", "SuppressGameRaster", false);
-		return on;
+		return settings::on(settings::suppress_game_raster);
 	}
 
 	bool ignition_inject::suppress_world_raster()
 	{
-		static const bool on =
-			shared::common::config::get().get_bool("Ignition", "SuppressWorldRaster", true);
-		return on;
+		return settings::on(settings::suppress_world_raster);
 	}
 
 	bool ignition_inject::should_drop_game_draw()
@@ -317,20 +309,15 @@ namespace comp
 			return false;
 		}
 
-		static const bool keep_ui =
-			shared::common::config::get().get_bool("Ignition", "KeepGameUI", true);
-
 		// The world is depth tested; Ignition's 2D display-list output is not. That split is
 		// carried by the render state, which survives nGlide's buffering, unlike anything we
 		// could flag during the game's own display-list walk.
-		return keep_ui ? s_game_z_enabled : true;
+		return settings::on(settings::keep_game_ui) ? s_game_z_enabled : true;
 	}
 
 	bool ignition_inject::suppress_game_blit()
 	{
-		static const bool on =
-			shared::common::config::get().get_bool("Ignition", "SuppressGameBlit", false);
-		return on;
+		return settings::on(settings::suppress_game_blit);
 	}
 
 	ignition_inject::ignition_inject()
@@ -338,7 +325,7 @@ namespace comp
 		p_this = this;
 		m_queue.reserve(256);
 		load_smoothing_settings();
-		patch_render_rate();
+		set_render_rate();
 
 		// 0x0044D020 tail-calls 0x0044D640 for the focal range the game actually uses, so
 		// hooking the former covers both transform paths.
@@ -408,7 +395,7 @@ namespace comp
 	// between the RGB332 and P_8 branches.
 	void ignition_inject::dump_texture_debug(const int32_t tex_id, const uint8_t* src)
 	{
-		if (m_debug_dumps >= 4 || !shared::common::config::get().get_bool("Ignition", "DumpTextures", false)) {
+		if (m_debug_dumps >= 4 || !settings::on(settings::dump_textures)) {
 			return;
 		}
 
@@ -574,6 +561,7 @@ namespace comp
 			if (geo.vertex_buffer) geo.vertex_buffer->Release();
 		}
 		m_stand_ins.clear();
+		forget_batches();
 
 		for (auto& [id, tex] : m_textures) {
 			if (tex) tex->Release();
@@ -910,10 +898,8 @@ namespace comp
 		return true;
 	}
 
-	// Rebuilds one cache entry from the mesh as it stands right now, reusing the vertex buffer
-	// whenever it is still the right size.
-	bool ignition_inject::fill_geometry(IDirect3DDevice9* dev, const game::ign_mesh* mesh,
-	                                    const bool mover, mesh_geometry& geo)
+	// Rebuilds one cache entry from the mesh as it stands right now.
+	bool ignition_inject::fill_geometry(const game::ign_mesh* mesh, const bool mover, mesh_geometry& geo)
 	{
 		std::vector<ffp_vertex> vertices;
 		std::vector<mesh_part> parts;
@@ -940,39 +926,12 @@ namespace comp
 				return false;
 			}
 			// Nothing but things that are replaced, as every traffic cone is.
-			if (geo.vertex_buffer) {
-				geo.vertex_buffer->Release();
-				geo.vertex_buffer = nullptr;
-			}
-			geo.vertex_count = geo.triangle_count = 0;
-			geo.parts.clear();
-			geo.positions.clear();
-			return true;
+			vertices.clear();
+			parts.clear();
 		}
 
-		const auto bytes = static_cast<UINT>(vertices.size() * sizeof(ffp_vertex));
-
-		if (geo.vertex_buffer && geo.vertex_count != vertices.size()) {
-			geo.vertex_buffer->Release();
-			geo.vertex_buffer = nullptr;
-		}
-
-		if (!geo.vertex_buffer
-			&& FAILED(dev->CreateVertexBuffer(bytes, D3DUSAGE_WRITEONLY, 0, D3DPOOL_MANAGED,
-				&geo.vertex_buffer, nullptr)))
-		{
-			++m_vb_create_failed;
-			geo.vertex_buffer = nullptr;
-			return false;
-		}
-
-		void* dst = nullptr;
-		if (FAILED(geo.vertex_buffer->Lock(0, bytes, &dst, 0))) {
-			return false;
-		}
-		memcpy(dst, vertices.data(), bytes);
-		geo.vertex_buffer->Unlock();
-
+		geo.shape = game::outline_key(game::mesh_vertices(mesh), static_cast<size_t>(mesh->vertex_count));
+		geo.stale = true;
 		geo.vertex_count = static_cast<uint32_t>(vertices.size());
 		geo.triangle_count = geo.vertex_count / 3;
 		geo.parts = std::move(parts);
@@ -989,6 +948,39 @@ namespace comp
 				geo.bbox_max[a] = std::max(geo.bbox_max[a], p[a]);
 			}
 		}
+		geo.vertices = std::move(vertices);
+		return true;
+	}
+
+	// Brings the vertex buffer up to date, reusing it whenever it is still the right size.
+	bool ignition_inject::upload(IDirect3DDevice9* dev, mesh_geometry& geo)
+	{
+		if (!geo.stale) {
+			return geo.vertex_buffer != nullptr;
+		}
+		const auto bytes = static_cast<UINT>(geo.vertices.size() * sizeof(ffp_vertex));
+		D3DVERTEXBUFFER_DESC had{};
+		if (geo.vertex_buffer && (FAILED(geo.vertex_buffer->GetDesc(&had)) || had.Size != bytes)) {
+			geo.vertex_buffer->Release();
+			geo.vertex_buffer = nullptr;
+		}
+		if (!bytes) {
+			return false;
+		}
+		if (!geo.vertex_buffer
+			&& FAILED(dev->CreateVertexBuffer(bytes, D3DUSAGE_WRITEONLY, 0, D3DPOOL_MANAGED, &geo.vertex_buffer, nullptr)))
+		{
+			++m_vb_create_failed;
+			geo.vertex_buffer = nullptr;
+			return false;
+		}
+		void* dst = nullptr;
+		if (FAILED(geo.vertex_buffer->Lock(0, bytes, &dst, 0))) {
+			return false;
+		}
+		memcpy(dst, geo.vertices.data(), bytes);
+		geo.vertex_buffer->Unlock();
+		geo.stale = false;
 		return true;
 	}
 
@@ -1059,7 +1051,8 @@ namespace comp
 
 	void ignition_inject::limit_body_lean()
 	{
-		if (s_body_lean_limit <= 0.0f) {
+		const float limit = settings::value(settings::body_lean_limit) * 3.14159265f / 180.0f;
+		if (limit <= 0.0f) {
 			return;
 		}
 
@@ -1137,7 +1130,7 @@ namespace comp
 
 				// Small leans pass almost unchanged, large ones ease towards the limit. With no
 				// usable axis the body is level with the wheels or upside down to them: level it.
-				const float eased = twice_sine > 1e-6f ? s_body_lean_limit * tanhf(angle / s_body_lean_limit) : 0.0f;
+				const float eased = twice_sine > 1e-6f ? limit * tanhf(angle / limit) : 0.0f;
 				const float s = sinf(eased), c1 = 1.0f - cosf(eased);
 				for (float& v : axis) {
 					v = twice_sine > 1e-6f ? v / twice_sine : 0.0f;
@@ -1159,7 +1152,7 @@ namespace comp
 
 	void ignition_inject::apply_ground_lift()
 	{
-		if (!s_ground_lift) {
+		if (!settings::on(settings::ground_lift)) {
 			return;
 		}
 
@@ -1324,8 +1317,7 @@ namespace comp
 		}
 	}
 
-	const ignition_inject::mesh_geometry* ignition_inject::geometry_for(IDirect3DDevice9* dev,
-	                                                                    game::ign_mesh* mesh, const bool mover)
+	ignition_inject::mesh_geometry* ignition_inject::geometry_for(game::ign_mesh* mesh, const bool mover)
 	{
 		if (const auto it = m_geometry.find(mesh); it != m_geometry.end())
 		{
@@ -1338,10 +1330,16 @@ namespace comp
 				if (const uint64_t sig = mesh_signature(mesh); sig != geo.signature)
 				{
 					++m_geometry_rebuilds;
-					if (!fill_geometry(dev, mesh, mover, geo)) {
+					mesh_geometry before{};
+					before.signature = geo.signature;
+					before.shape = geo.shape;
+					before.parts = geo.parts;
+					before.vertices = geo.vertices;
+					if (!fill_geometry(mesh, mover, geo)) {
 						return nullptr;
 					}
-					if (s_log_animation) {
+					learn_motion(mesh, geo, before);
+					if (settings::on(settings::log_animation)) {
 						log_animation_state(mesh);
 					}
 					// Only once the rebuild succeeded, so a failed one is retried rather than
@@ -1357,8 +1355,7 @@ namespace comp
 		geo.signature = mesh_signature(mesh);
 		geo.last_used_scene = m_scenes_submitted;
 		geo.last_checked_scene = m_scenes_submitted;
-		if (!fill_geometry(dev, mesh, mover, geo)) {
-			if (geo.vertex_buffer) geo.vertex_buffer->Release();
+		if (!fill_geometry(mesh, mover, geo)) {
 			return nullptr;
 		}
 
@@ -1511,8 +1508,7 @@ namespace comp
 		//
 		// Note 0x0044D020 folds that 4 into rows 0/1 instead and divides without it, so both
 		// paths agree; taking the scale from the wrong one makes the frustum 4x too narrow.
-		static const float scale =
-			shared::common::config::get().get_float("Ignition", "FovScale", 1.0f);
+		const float scale = settings::value(settings::fov_scale);
 		const double zoom = (m_scene.zoom != 0.0) ? fabs(m_scene.zoom) : 1.0;
 		const float fx = static_cast<float>(m_scene.focal_x * zoom) * scale;
 		const float fy = static_cast<float>(m_scene.focal_y) * scale;
@@ -1594,9 +1590,6 @@ namespace comp
 	{
 		static const auto list = [] {
 			game::props::file f;
-			if (!shared::common::config::get().get_bool("Ignition", "ReplaceProps", true)) {
-				return f;
-			}
 			std::error_code error;
 			const auto mods = std::filesystem::path(shared::globals::root_path) / "rtx-remix" / "mods";
 			for (std::filesystem::directory_iterator i(mods, error), end; !error && i != end; i.increment(error))
@@ -1609,7 +1602,8 @@ namespace comp
 			}
 			return f;
 		}();
-		return list;
+		static const game::props::file none;
+		return settings::on(settings::replace_props) ? list : none;
 	}
 
 	void ignition_inject::queue_props(IDirect3DDevice9* dev, const mesh_geometry& piece, const D3DMATRIX& world)
@@ -1742,12 +1736,20 @@ namespace comp
 			++m_captures_merged_pass;
 		}
 
+		if (m_level != s_level) {
+			begin_level();
+		}
+		static uint32_t changes = settings::changes();
+		static bool props = settings::on(settings::replace_props);
+		if (std::exchange(changes, settings::changes()) != settings::changes()
+			&& std::exchange(props, settings::on(settings::replace_props)) != props) {
+			for (auto& [mesh, geo] : m_geometry) {
+				geo.signature = 0;           // fills it again
+			}
+		}
+
 		if (s_smooth_normals)
 		{
-			if (s_level_changed) {
-				s_level_changed = false;
-				m_level_normals.clear();
-			}
 			// Everything that is drawn comes from the same grid, so after this all of it is known.
 			for (int32_t i = 0; i < scene->object_count; ++i)
 			{
@@ -1761,12 +1763,42 @@ namespace comp
 			}
 		}
 
-		for (int32_t i = 0; i < scene->object_count; ++i)
+		for (int32_t i = 0; i < scene->object_count; ++i) {
+			take_object(dev, objects[i]);
+		}
+
+		// The game leaves out what its camera does not see, and what is far away. Mirrors, shadows and light need it as well.
+		if (first_of_frame && s_is_race && settings::on(settings::whole_track))
 		{
-			const auto obj = objects[i];
+			game::for_each_placed_object([&](const game::ign_object* o) {
+				if (game::object_is_active(o)) {
+					take_object(dev, o);
+				}
+			});
+		}
+	}
+
+	// A new track, or the menu's: nothing learned about the last one is true of it.
+	void ignition_inject::begin_level()
+	{
+		m_level = s_level;
+		m_level_normals.clear();
+		forget_batches();
+		if (load_smoothing_settings())
+		{
+			m_menu_normals.clear();
+			for (auto& [mesh, geo] : m_geometry) {
+				geo.signature = 0;
+			}
+		}
+	}
+
+	void ignition_inject::take_object(IDirect3DDevice9* dev, const game::ign_object* obj)
+	{
+		{
 			if (!obj || !obj->mesh) {
 				++m_obj_no_mesh;
-				continue;
+				return;
 			}
 
 			// The passes overlap heavily: BuildObjectList (0x0044BE30) branches on
@@ -1777,7 +1809,7 @@ namespace comp
 			// and doubles the compositing of the translucent opcodes (0x13 at 50%, 0x18 at 31%).
 			if (!m_queued_objects.insert(obj).second) {
 				++m_obj_duplicate_pass;
-				continue;
+				return;
 			}
 
 			game::wheels::steering steering;
@@ -1785,17 +1817,17 @@ namespace comp
 			if (mesh->vertex_count <= 0 || mesh->vertex_count > MAX_SANE_VERTICES
 				|| mesh->face_count <= 0 || mesh->face_count > MAX_SANE_FACES) {
 				++m_obj_insane_counts;
-				continue;
+				return;
 			}
 			const bool drops = game::weather::is_drops(mesh);
 			if (!drops && game::object_is_marker(obj)) {
-				continue;
+				return;
 			}
 
 			const D3DMATRIX world = build_world(obj);
 			collect_sprites(obj, world);
 
-			const auto geo = geometry_for(dev, mesh, game::id_is_mover(obj->type));
+			const auto geo = geometry_for(mesh, game::id_is_mover(obj->type));
 			if (!geo || (!geo->triangle_count && !geo->props)) {
 				++m_obj_extract_failed;
 			}
@@ -1806,6 +1838,10 @@ namespace comp
 			if (geo && geo->triangle_count) {
 				m_queue.push_back({ geo, world, obj->tex_page, !game::object_is_unrotated(obj), drops });
 				m_queue.back().steering = steering;
+				if (may_merge(obj)) {
+					m_queue.back().piece = obj;
+					geo->track = true;
+				}
 			}
 		}
 	}
@@ -1856,7 +1892,7 @@ namespace comp
 
 		for (const auto& i : m_menu.instances)
 		{
-			const auto geo = geometry_for(dev, i.mesh, i.type == menu_scene::kind::loose);
+			const auto geo = geometry_for(i.mesh, i.type == menu_scene::kind::loose);
 			if (geo && geo->props) {
 				queue_props(dev, *geo, i.world);
 			}
@@ -2150,8 +2186,8 @@ namespace comp
 				|| obj->mesh->face_count <= 0 || obj->mesh->face_count > MAX_SANE_FACES) {
 				continue;
 			}
-			const auto geo = geometry_for(dev, obj->mesh);
-			if (!geo || !geo->triangle_count) {
+			const auto geo = geometry_for(obj->mesh);
+			if (!geo || !geo->triangle_count || !upload(dev, *geo)) {
 				continue;
 			}
 
@@ -2202,7 +2238,7 @@ namespace comp
 			menu_button button{};
 			if (find_menu_button(lock, static_cast<int32_t>(px), static_cast<int32_t>(py), button))
 			{
-				const auto disc = geometry_for(dev, menu_disc());
+				const auto disc = geometry_for(menu_disc());
 				const float depth = MENU_CAR_DEPTH + MENU_DISC_BEHIND;
 				D3DXMATRIX d;
 				D3DXMatrixScaling(&d, button.half_w / game::menu_race::FOCAL_X * depth / DISC_RADIUS,
@@ -2258,6 +2294,8 @@ namespace comp
 				m_submit_ms_total = 0.0;
 			}
 		}
+
+		set_render_rate();
 
 		// Present is the real frame boundary, so viewport counting restarts here.
 		m_viewport_index = 0;
@@ -2545,14 +2583,14 @@ namespace comp
 		}
 	}
 
-	void ignition_inject::add_own_rain(IDirect3DDevice9* dev)
+	void ignition_inject::add_own_rain()
 	{
 		namespace rain = game::weather::own_rain;
 		const auto* mesh = rain::fill(comp::weather::own_rain());
 		if (mesh->face_count <= 0) {
 			return;
 		}
-		const auto* geo = geometry_for(dev, const_cast<game::ign_mesh*>(mesh));
+		auto* geo = geometry_for(const_cast<game::ign_mesh*>(mesh));
 		if (!geo || !geo->triangle_count) {
 			return;
 		}
@@ -2600,7 +2638,8 @@ namespace comp
 			i.steering = {};
 		}
 		if (!m_menu_shown) {
-			add_own_rain(dev);
+			add_own_rain();
+			merge_track();
 		}
 		comp::weather::update(m_menu_shown);
 
@@ -2694,12 +2733,19 @@ namespace comp
 		s_injecting = true;
 		for (const auto& inst : m_queue)
 		{
+			if ((inst.piece && std::ranges::all_of(inst.geometry->parts, [](const mesh_part& p) { return p.merged; }))
+				|| !upload(dev, *inst.geometry)) {
+				continue;
+			}
 			dev->SetTransform(D3DTS_WORLD, &inst.world);
 			dev->SetStreamSource(0, inst.geometry->vertex_buffer, 0, sizeof(ffp_vertex));
 			dev->SetRenderState(D3DRS_CULLMODE, inst.geometry->two_sided ? D3DCULL_NONE : front_only);
 
 			for (const auto& part : inst.geometry->parts)
 			{
+				if (inst.piece && part.merged) {
+					continue;
+				}
 				if (part.textured)
 				{
 					game::tex_resolve why{};

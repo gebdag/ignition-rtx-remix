@@ -111,6 +111,12 @@ namespace comp::game
 
 	// The game's own lock of Glide's frame buffer: 640x400 pixels of RGB565, of which only what differs
 	// from FRAME_BUFFER_EMPTY ends up on screen.
+	// Moves what the keyboard reported since the last call into the tables below. Also called from a timer.
+	constexpr uint32_t ADDR_ReadKeyboard = 0x00455130u;
+	constexpr uint32_t ADDR_keyboard = 0x004F5B2Cu;             // IDirectInputDeviceA*
+	constexpr uint32_t ADDR_keysDown = 0x004F5720u;             // 256 bytes, by scan code
+	constexpr uint32_t ADDR_keysRepeated = 0x004F5828u;
+
 	constexpr uint32_t ADDR_LockFrameBuffer = 0x00445B00u;
 	constexpr uint32_t ADDR_UnlockFrameBuffer = 0x004067B0u;
 	constexpr uint32_t ADDR_g_frameBuffer = 0x00496968u;

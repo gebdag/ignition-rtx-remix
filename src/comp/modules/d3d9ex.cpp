@@ -7,6 +7,7 @@
 #include "renderer.hpp"
 #include "ignition_inject.hpp"
 #include "screen_fit.hpp"
+#include "ui_layer.hpp"
 #include "tracer.hpp"
 #include "diagnostics.hpp"
 #include "skinning.hpp"
@@ -220,7 +221,7 @@ namespace comp
 	HRESULT d3d9ex::D3D9Device::CreateRenderTarget(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, BOOL Lockable, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle)
 	{
 		TRACE_IF_ACTIVE(trace_CreateRenderTarget, Width, Height, Format, MultiSample, MultisampleQuality, Lockable, ppSurface, pSharedHandle);
-		return m_pIDirect3DDevice9->CreateRenderTarget(Width, Height, Format, MultiSample, MultisampleQuality, Lockable, ppSurface, pSharedHandle);
+		return ui_layer::create_target(m_pIDirect3DDevice9, Width, Height, Format, MultiSample, MultisampleQuality, Lockable, ppSurface, pSharedHandle);
 	}
 
 	HRESULT d3d9ex::D3D9Device::CreateDepthStencilSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, BOOL Discard, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle)
@@ -239,13 +240,14 @@ namespace comp
 	HRESULT d3d9ex::D3D9Device::UpdateTexture(IDirect3DBaseTexture9* pSourceTexture, IDirect3DBaseTexture9* pDestinationTexture)
 	{
 		TRACE_IF_ACTIVE(trace_UpdateTexture, pSourceTexture, pDestinationTexture);
+		ui_layer::on_update_texture(pDestinationTexture);
 		return m_pIDirect3DDevice9->UpdateTexture(pSourceTexture, pDestinationTexture);
 	}
 
 	HRESULT d3d9ex::D3D9Device::GetRenderTargetData(IDirect3DSurface9* pRenderTarget, IDirect3DSurface9* pDestSurface)
 	{
 		TRACE_IF_ACTIVE(trace_GetRenderTargetData, pRenderTarget, pDestSurface);
-		return m_pIDirect3DDevice9->GetRenderTargetData(pRenderTarget, pDestSurface);
+		return ui_layer::read_target(m_pIDirect3DDevice9, pRenderTarget, pDestSurface);
 	}
 
 	HRESULT d3d9ex::D3D9Device::GetFrontBufferData(UINT iSwapChain, IDirect3DSurface9* pDestSurface)
@@ -638,6 +640,7 @@ namespace comp
 			return D3D_OK;
 		}
 
+		const ui_layer::smoothing smoothing(m_pIDirect3DDevice9);
 		const void* vertices = screen_fit::remap_draw(m_pIDirect3DDevice9, PrimitiveType, PrimitiveCount,
 			pVertexStreamZeroData, VertexStreamZeroStride);
 		const auto hr = m_pIDirect3DDevice9->DrawPrimitiveUP(PrimitiveType, PrimitiveCount, vertices, VertexStreamZeroStride);

@@ -3,7 +3,8 @@
 #include "screen_fit.hpp"
 #include "ignition_inject.hpp"
 #include "overlay.hpp"
-#include "shared/common/config.hpp"
+#include "ui_layer.hpp"
+#include "comp/settings.hpp"
 
 #include <array>
 #include <bit>
@@ -193,7 +194,7 @@ namespace comp::screen_fit
 		int __cdecl hk_draw_sprite(void* sprite, const int32_t* pos, const float* transform)
 		{
 			const int result = o_draw_sprite(sprite, pos, transform);
-			if (!pos) {
+			if (!pos || !enabled()) {
 				return result;
 			}
 
@@ -223,7 +224,7 @@ namespace comp::screen_fit
 		// up along with the HUD. Ours goes over everything at the end of the frame.
 		bool replace_iris(const float game_rows)
 		{
-			if (!s_measured || !s_back_w) {
+			if (!enabled() || !s_measured || !s_back_w) {
 				return false;
 			}
 			overlay::set_iris(game_rows);
@@ -253,7 +254,7 @@ namespace comp::screen_fit
 
 		void finish(IDirect3DDevice9* dev, IDirect3DSurface9* picture)
 		{
-			if (picture && s_measured && s_back_w) {
+			if (picture && enabled() && s_measured && s_back_w) {
 				overlay::draw(dev, picture, screen::fit(static_cast<float>(s_back_w), static_cast<float>(s_back_h)));
 			}
 		}
@@ -402,23 +403,16 @@ namespace comp::screen_fit
 
 	bool corner_hud()
 	{
-		static const bool on = enabled()
-			&& shared::common::config::get().get_bool("Ignition", "HudCorners", true);
-		return on;
+		return enabled() && settings::on(settings::hud_corners);
 	}
 
 	bool enabled()
 	{
-		static const bool on = shared::common::config::get().get_bool("Ignition", "CorrectAspect", true);
-		return on;
+		return settings::on(settings::correct_aspect);
 	}
 
 	void install()
 	{
-		if (!enabled()) {
-			return;
-		}
-
 		const auto glide = GetModuleHandleA("glide2x.dll");
 		const auto target = glide ? GetProcAddress(glide, "_grClipWindow@16") : nullptr;
 		if (!target || !shared::utils::hook::detour(reinterpret_cast<DWORD>(target), hk_clip_window,
@@ -440,15 +434,12 @@ namespace comp::screen_fit
 				shared::common::LOG_TYPE::LOG_TYPE_ERROR, true);
 		}
 
-		if (corner_hud())
+		if (!sprites
+			|| !detour(game::ADDR_DrawMessages, hk_draw_messages, reinterpret_cast<void**>(&o_draw_messages))
+			|| !detour(game::ADDR_DrawHud, hk_draw_hud, reinterpret_cast<void**>(&o_draw_hud)))
 		{
-			if (!sprites
-				|| !detour(game::ADDR_DrawMessages, hk_draw_messages, reinterpret_cast<void**>(&o_draw_messages))
-				|| !detour(game::ADDR_DrawHud, hk_draw_hud, reinterpret_cast<void**>(&o_draw_hud)))
-			{
-				shared::common::log("IgnAspect", "failed to hook the HUD - it stays inside the 4:3 image",
-					shared::common::LOG_TYPE::LOG_TYPE_ERROR, true);
-			}
+			shared::common::log("IgnAspect", "failed to hook the HUD - it stays inside the 4:3 image",
+				shared::common::LOG_TYPE::LOG_TYPE_ERROR, true);
 		}
 	}
 
@@ -460,6 +451,7 @@ namespace comp::screen_fit
 		s_target_w = s_target_h = s_back_w = s_back_h = 0;
 		s_target = s_cleared[0] = s_cleared[1] = s_drawn = nullptr;
 		overlay::on_device_reset();
+		ui_layer::on_device_reset();
 	}
 
 	void on_present()

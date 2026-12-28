@@ -54,6 +54,14 @@ namespace shared::common
 		return get_int(section, key, default_val ? 1 : 0) != 0;
 	}
 
+	bool config::set_string(const char* section, const char* key, const std::string& value) const
+	{
+		if (!loaded_) return false;
+		if (WritePrivateProfileStringA(section, key, value.c_str(), ini_path_.c_str())) return true;
+		log("Config", std::format("could not write {} to {}", key, ini_path_), LOG_TYPE::LOG_TYPE_ERROR, true);
+		return false;
+	}
+
 	void config::parse_all()
 	{
 		// [Remix]

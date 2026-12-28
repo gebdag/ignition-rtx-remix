@@ -2,7 +2,7 @@
 
 #include "menu_scene.hpp"
 #include "comp/game/menu_race.hpp"
-#include "shared/common/config.hpp"
+#include "comp/settings.hpp"
 
 #include <fstream>
 
@@ -540,7 +540,10 @@ namespace comp::menu_scene
 
 	bool available(const add_page& add)
 	{
-		static const bool ok = shared::common::config::get().get_bool("Ignition", "MenuScene", true) && load(add);
+		if (!settings::on(settings::menu_scene)) {
+			return false;
+		}
+		static const bool ok = load(add);
 		return ok;
 	}
 

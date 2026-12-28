@@ -3,7 +3,7 @@
 #include "sound.hpp"
 #include "music.hpp"
 #include "comp/game/game.hpp"
-#include "shared/common/config.hpp"
+#include "comp/settings.hpp"
 
 namespace comp::sound
 {
@@ -112,7 +112,7 @@ namespace comp::sound
 
 	void install()
 	{
-		if (!shared::common::config::get().get_bool("Ignition", "SteadySound", true)) {
+		if (!settings::on(settings::steady_sound)) {
 			return;
 		}
 

@@ -95,6 +95,11 @@ namespace comp::game
 	static_assert(offsetof(ign_object, pos_x) == 0x0C, "object layout drifted");
 	static_assert(offsetof(ign_object, rot_x) == 0x18, "object layout drifted");
 
+	// The game takes an object out by clearing its first field, which otherwise points to itself.
+	inline bool object_is_active(const ign_object* o) {
+		return o->field_00 == static_cast<int32_t>(reinterpret_cast<uintptr_t>(o));
+	}
+
 	inline bool object_is_unrotated(const ign_object* o) {
 		return o->rot_x == 0 && o->rot_y == 0 && o->rot_z == 0;
 	}

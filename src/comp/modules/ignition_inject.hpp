@@ -6,6 +6,10 @@
 #include "comp/game/props.hpp"
 #include "comp/game/wheels.hpp"
 
+#include <map>
+#include <tuple>
+#include <unordered_set>
+
 namespace comp
 {
 	/*
@@ -93,6 +97,10 @@ namespace comp
 		// we submit, we are already too late and nothing we send can be raytraced.
 		static inline uint32_t s_game_draws_this_frame = 0;
 
+		// Counts the levels, each of which has a grid of objects of its own. The menu's is not a track.
+		static inline uint32_t s_level = 1;
+		static inline bool s_is_race = false;
+
 		// Called from the UploadTexture detour once the game has a mipmap id for the page.
 		void on_texture_uploaded(int32_t tex_id, const uint8_t* src);
 
@@ -104,7 +112,7 @@ namespace comp
 		void capture_scene();
 		static bool cars_replaced();
 		static const game::props::file& track_props();
-		void add_own_rain(IDirect3DDevice9* dev);
+		void add_own_rain();
 		static D3DCULL culling_for(const D3DMATRIX& view, const D3DMATRIX& projection);
 
 		// Called from the proxy's BeginScene, immediately after the real BeginScene succeeds.
@@ -154,6 +162,10 @@ namespace comp
 
 			uint32_t first_triangle;
 			uint32_t triangle_count;
+
+			// See track_batches.cpp: drawn with others like it, and whether a mod names this very draw.
+			bool merged = false;
+			enum class naming : uint8_t { unknown, no, yes } named = naming::unknown;
 		};
 
 		// A 256x256 page carries a 4x4 grid of 64x64 frames, so one tile is a quarter of the
@@ -184,6 +196,12 @@ namespace comp
 			// Made here rather than by the game, so its triangles need not face the camera as the game's do.
 			bool two_sided;
 
+			// What the vertex buffer is to hold, which is only made for what is really drawn, see upload().
+			std::vector<ffp_vertex> vertices;
+			bool stale;
+			uint64_t shape;         // of the mesh's own vertices
+			bool track;             // may be drawn together with others, see track_batches.cpp
+
 			// Object-space positions in vertex-buffer order, three per triangle, kept so the
 			// ground probe can work on the CPU. Positions only -- normals and UVs are not needed
 			// and would triple the memory.
@@ -194,7 +212,7 @@ namespace comp
 
 		struct queued_instance
 		{
-			const mesh_geometry* geometry;
+			mesh_geometry* geometry;
 			D3DMATRIX world;
 			int32_t tex_page;
 
@@ -213,6 +231,9 @@ namespace comp
 
 			// How far a front wheel is turned; `world` does not have it yet.
 			game::wheels::steering steering;
+
+			// Set for a piece of the track that may be drawn together with others.
+			const game::ign_object* piece = nullptr;
 		};
 
 		// One sprite, anchored in world space. Sprites cannot live in the per-mesh cache: they are
@@ -283,9 +304,10 @@ namespace comp
 		// there localises the fault to our side of the capture.
 		void log_animation_state(const game::ign_mesh* mesh) const;
 
-		const mesh_geometry* geometry_for(IDirect3DDevice9* dev, game::ign_mesh* mesh, bool mover = false);
+		mesh_geometry* geometry_for(game::ign_mesh* mesh, bool mover = false);
+		bool upload(IDirect3DDevice9* dev, mesh_geometry& geo);
 		void queue_props(IDirect3DDevice9* dev, const mesh_geometry& piece, const D3DMATRIX& world);
-		bool fill_geometry(IDirect3DDevice9* dev, const game::ign_mesh* mesh, bool mover, mesh_geometry& geo);
+		bool fill_geometry(const game::ign_mesh* mesh, bool mover, mesh_geometry& geo);
 		static ffp_vertex continue_triangle(const ffp_vertex (&t)[3], float x, float y, float z);
 		static bool same_side(const ffp_vertex (&a)[3], const ffp_vertex (&b)[3]);
 		static bool extract_geometry(const game::ign_mesh* mesh, std::vector<ffp_vertex>& out,
@@ -293,6 +315,35 @@ namespace comp
 		                            const game::normals::field::entry* shared,
 		                            const std::vector<uint16_t>* leave_out);
 		void smooth_level();
+		void take_object(IDirect3DDevice9* dev, const game::ign_object* obj);
+		void begin_level();
+
+		// The whole track is a few thousand draws when each piece is drawn by itself, and a few hundred when what looks alike is
+		// joined. track_batches.cpp does that for pieces that neither move nor change.
+		using batch_key = std::tuple<game::face_blend, bool, uint8_t, bool, int32_t, int32_t, uint32_t>;
+		static batch_key key_of(const mesh_part& part) {
+			return { part.material.blend, part.material.chroma_keyed, part.material.opacity, part.textured, part.tex_sel, part.tile, part.colour };
+		}
+		static bool merging();
+		bool may_merge(const game::ign_object* obj) const;
+		void merge_track();
+		void build_batches();
+		void learn_motion(const game::ign_mesh* mesh, mesh_geometry& now, const mesh_geometry& before);
+		bool still(const game::ign_mesh* mesh, const mesh_part& part) const;
+		bool named_by_a_mod(const mesh_geometry& geo, const mesh_part& part);
+		void forget_batches();
+
+		struct merged_piece { const game::ign_mesh* mesh; int32_t at[3]; uint32_t seen; };
+		std::map<batch_key, mesh_geometry> m_batches;
+		std::unordered_map<const game::ign_object*, merged_piece> m_merged;
+		std::unordered_set<const game::ign_object*> m_strays;           // have moved or gone, and may again
+		std::unordered_set<const game::ign_mesh*> m_shifting;           // have changed their shape
+		std::set<std::pair<int32_t, int32_t>> m_moving_tiles;           // frames of moving textures: page selector, tile
+		std::set<std::tuple<const game::ign_mesh*, bool, int32_t>> m_moving_parts;     // those without a tile
+		std::unordered_map<int64_t, uint64_t> m_texture_hashes;         // keyed by texture_key()
+		bool m_batches_dirty = false;
+		uint32_t m_batch_builds = 0;
+		uint32_t m_level = 0;                                           // the last s_level seen
 
 		// Textures arrive before a device exists, so the raw 8bpp page is kept and converted on
 		// first use. `tile` cuts one 64x64 frame out of the page instead of returning the whole
@@ -327,7 +378,7 @@ namespace comp
 		void snapshot_palette(uint32_t (&out)[256]);
 
 		// Lowers the game's once-per-36 Hz-tick render gate.
-		static void patch_render_rate();
+		static void set_render_rate();
 
 		void ensure_white_texture(IDirect3DDevice9* dev);
 		void evict_stale_geometry();

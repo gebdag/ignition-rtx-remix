@@ -3,6 +3,7 @@
 
 #include "imgui_internal.h"
 #include "renderer.hpp"
+#include "settings_menu.hpp"
 #include "tracer.hpp"
 #include "diagnostics.hpp"
 #include "shared/common/imgui_helper.hpp"
@@ -466,7 +467,7 @@ namespace comp
 		SPACEY8;
 
 		ImGui::BeginDisabled(t->is_capturing() || t->is_waiting());
-		if (ImGui::Button("Start Capture", ImVec2(200, 0)))
+		if (ImGui::Button("Start Capture", ImVec2(200 * imgui::m_scale, 0)))
 		{
 			t->set_backtrace_depth(bt_depth);
 			std::string fname = filename_buf;
@@ -481,7 +482,7 @@ namespace comp
 		ImGui::SameLine();
 
 		ImGui::BeginDisabled(!t->is_capturing() && !t->is_waiting());
-		if (ImGui::Button(t->is_waiting() ? "Cancel" : "Stop Capture", ImVec2(200, 0)))
+		if (ImGui::Button(t->is_waiting() ? "Cancel" : "Stop Capture", ImVec2(200 * imgui::m_scale, 0)))
 		{
 			if (t->is_waiting())
 				t->cancel_delayed();
@@ -540,14 +541,14 @@ namespace comp
 		SPACEY8;
 
 		ImGui::BeginDisabled(d->is_capturing());
-		if (ImGui::Button("Start Capture", ImVec2(200, 0)))
+		if (ImGui::Button("Start Capture", ImVec2(200 * imgui::m_scale, 0)))
 			d->start_capture(diag_frames);
 		ImGui::EndDisabled();
 
 		ImGui::SameLine();
 
 		ImGui::BeginDisabled(!d->is_capturing());
-		if (ImGui::Button("Stop Capture", ImVec2(200, 0)))
+		if (ImGui::Button("Stop Capture", ImVec2(200 * imgui::m_scale, 0)))
 			d->stop_capture();
 		ImGui::EndDisabled();
 
@@ -567,27 +568,27 @@ namespace comp
 		SPACEY8;
 
 		ImGui::Checkbox("Draw Calls", &d->cat_draw_calls);
-		ImGui::SameLine(220);
+		ImGui::SameLine(220 * imgui::m_scale);
 		ImGui::TextDisabled("DIP/DP params, strides, decl flags");
 
 		ImGui::Checkbox("VS Constants", &d->cat_vs_constants);
-		ImGui::SameLine(220);
+		ImGui::SameLine(220 * imgui::m_scale);
 		ImGui::TextDisabled("Register writes, matrix values");
 
 		ImGui::Checkbox("Vertex Data", &d->cat_vertex_data);
-		ImGui::SameLine(220);
+		ImGui::SameLine(220 * imgui::m_scale);
 		ImGui::TextDisabled("Raw vertex bytes for early draws");
 
 		ImGui::Checkbox("Declarations", &d->cat_declarations);
-		ImGui::SameLine(220);
+		ImGui::SameLine(220 * imgui::m_scale);
 		ImGui::TextDisabled("Vertex element breakdown");
 
 		ImGui::Checkbox("Textures", &d->cat_textures);
-		ImGui::SameLine(220);
+		ImGui::SameLine(220 * imgui::m_scale);
 		ImGui::TextDisabled("Stage bindings, unique counts");
 
 		ImGui::Checkbox("Present Info", &d->cat_present_info);
-		ImGui::SameLine(220);
+		ImGui::SameLine(220 * imgui::m_scale);
 		ImGui::TextDisabled("Frame summary, VS regs written");
 	}
 
@@ -595,8 +596,8 @@ namespace comp
 
 	void imgui::devgui()
 	{
-		ImGui::SetNextWindowSize(ImVec2(900, 800), ImGuiCond_FirstUseEver);
-		if (!ImGui::Begin("Remix Comp - FFP Proxy", &shared::globals::imgui_menu_open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollWithMouse))
+		ImGui::SetNextWindowSize(ImVec2(760, 860) * imgui::m_scale, ImGuiCond_FirstUseEver);
+		if (!ImGui::Begin("Ignition - F4 to close###ignition_menu", &shared::globals::imgui_menu_open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollWithMouse))
 		{
 			ImGui::End();
 			return;
@@ -610,7 +611,7 @@ namespace comp
 	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x + 12.0f, 8));	\
 	if (ImGui::BeginTabItem(NAME)) {																		\
 		ImGui::PopStyleVar(1);																				\
-		if (ImGui::BeginChild("##child_" NAME, ImVec2(0, ImGui::GetContentRegionAvail().y - 38), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_AlwaysVerticalScrollbar )) {	\
+		if (ImGui::BeginChild("##child_" NAME, ImVec2(0, ImGui::GetContentRegionAvail().y - 38 * m_scale), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_AlwaysVerticalScrollbar )) {	\
 			FUNC(); ImGui::EndChild();																		\
 		} else {																							\
 			ImGui::EndChild();																				\
@@ -625,13 +626,13 @@ namespace comp
 		const auto col_border = ImGui::ColorConvertFloat4ToU32(ImVec4(0.30f, 0.48f, 0.72f, 0.38f));
 		const auto pre_tabbar_spos = ImGui::GetCursorScreenPos() - ImGui::GetStyle().WindowPadding;
 
-		ImGui::GetWindowDrawList()->AddRectFilledMultiColor(pre_tabbar_spos, pre_tabbar_spos + ImVec2(ImGui::GetWindowWidth(), 40.0f),
+		ImGui::GetWindowDrawList()->AddRectFilledMultiColor(pre_tabbar_spos, pre_tabbar_spos + ImVec2(ImGui::GetWindowWidth(), 40.0f * m_scale),
 			col_top, col_top, col_bottom, col_bottom);
 
-		ImGui::GetWindowDrawList()->AddLine(pre_tabbar_spos + ImVec2(0, 40.0f), pre_tabbar_spos + ImVec2(ImGui::GetWindowWidth(), 40.0f),
+		ImGui::GetWindowDrawList()->AddLine(pre_tabbar_spos + ImVec2(0, 40.0f * m_scale), pre_tabbar_spos + ImVec2(ImGui::GetWindowWidth(), 40.0f * m_scale),
 			col_border, 1.0f);
 
-		ImGui::SetCursorScreenPos(pre_tabbar_spos + ImVec2(12,8));
+		ImGui::SetCursorScreenPos(pre_tabbar_spos + ImVec2(12, 8) * m_scale);
 
 		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x + 12.0f, 8));
 		ImGui::PushStyleColor(ImGuiCol_TabSelected, ImVec4(0.18f, 0.32f, 0.54f, 0.95f));
@@ -639,6 +640,7 @@ namespace comp
 		{
 			ImGui::PopStyleColor();
 			ImGui::PopStyleVar(1);
+			ADD_TAB("Settings", settings_menu::draw);
 			ADD_TAB("FFP", tab_ffp);
 			ADD_TAB("Diagnostics", tab_diagnostics);
 			ADD_TAB("Tracer", tab_tracer);
@@ -654,7 +656,7 @@ namespace comp
 
 		{
 			ImGui::Separator();
-			const char* movement_hint_str = "Hold Right Mouse to enable Game Input ";
+			const char* movement_hint_str = "Right-click an option for its normal value ";
 
 			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
 			{
@@ -684,18 +686,27 @@ namespace comp
 					//Sleep(1000);
 					shared::common::log("ImGui", "ImGui_ImplDX9_Init");
 					ImGui_ImplDX9_Init(dev);
+					im->fit_screen(dev);
 					im->m_initialized_device = true;
 				}
 
 				// else so we render the first frame one frame later
 				else if (im->m_initialized_device)
 				{
-					// handle srgb
+					// Colours go out as they are. With HDR the back buffer holds floating point numbers, which would not be
+					// turned back into sRGB when written.
 					DWORD og_srgb_samp, og_srgb_write;
 					dev->GetSamplerState(0, D3DSAMP_SRGBTEXTURE, &og_srgb_samp);
 					dev->GetRenderState(D3DRS_SRGBWRITEENABLE, &og_srgb_write);
-					dev->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, 1);
-					dev->SetRenderState(D3DRS_SRGBWRITEENABLE, 1);
+					dev->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, 0);
+					dev->SetRenderState(D3DRS_SRGBWRITEENABLE, 0);
+
+					// nGlide has the first texture take its place from the second set of coordinates, which ImGui does not have.
+					DWORD og_coordinates, og_transform;
+					dev->GetTextureStageState(0, D3DTSS_TEXCOORDINDEX, &og_coordinates);
+					dev->GetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, &og_transform);
+					dev->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+					dev->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
 
 					ImGui_ImplDX9_NewFrame();
 					ImGui_ImplWin32_NewFrame();
@@ -761,9 +772,37 @@ namespace comp
 					// restore
 					dev->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, og_srgb_samp);
 					dev->SetRenderState(D3DRS_SRGBWRITEENABLE, og_srgb_write);
+					dev->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, og_coordinates);
+					dev->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, og_transform);
 				}
 			}
 		}
+	}
+
+	// The sizes are meant for 1080 lines.
+	void imgui::fit_screen(IDirect3DDevice9* dev)
+	{
+		IDirect3DSurface9* back = nullptr;
+		D3DSURFACE_DESC desc{};
+		if (SUCCEEDED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)) && back)
+		{
+			back->GetDesc(&desc);
+			back->Release();
+		}
+		m_scale = std::clamp(static_cast<float>(desc.Height) / 1080.0f, 1.0f, 4.0f);
+
+		char folder[MAX_PATH]{};
+		GetWindowsDirectoryA(folder, MAX_PATH);
+		const auto file = std::string(folder) + "\\Fonts\\segoeui.ttf";
+		auto* fonts = ImGui::GetIO().Fonts;
+		if (!std::filesystem::exists(file) || !fonts->AddFontFromFileTTF(file.c_str(), roundf(17.0f * m_scale)))
+		{
+			ImFontConfig config{};
+			config.SizePixels = roundf(13.0f * m_scale);
+			fonts->AddFontDefault(&config);
+		}
+		ImGui::GetStyle().ScaleAllSizes(m_scale);
+		ImGui::GetStyle().MouseCursorScale = m_scale;
 	}
 
 	void imgui::theme()
@@ -801,7 +840,7 @@ namespace comp
 
 		// Text
 		colors[ImGuiCol_Text] = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-		colors[ImGuiCol_TextDisabled] = ImVec4(0.55f, 0.60f, 0.72f, 1.00f);
+		colors[ImGuiCol_TextDisabled] = ImVec4(0.62f, 0.69f, 0.80f, 1.00f);
 
 		// Window / panels — Vista Aero glass
 		colors[ImGuiCol_WindowBg] = ImVec4(0.10f, 0.11f, 0.14f, 0.88f);
@@ -890,6 +929,7 @@ namespace comp
 		//io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
 
 		theme();
+		settings_menu::install();
 
 		ImGui_ImplWin32_Init(shared::globals::main_window);
 		g_game_wndproc = reinterpret_cast<WNDPROC>(SetWindowLongPtr(shared::globals::main_window, GWLP_WNDPROC, LONG_PTR(wnd_proc_hk)));

@@ -15,6 +15,9 @@ namespace shared::common
 		float get_float(const char* section, const char* key, float default_val) const;
 		bool get_bool(const char* section, const char* key, bool default_val) const;
 
+		// Writes one value into the file and leaves the rest of it, comments included, as it is.
+		bool set_string(const char* section, const char* key, const std::string& value) const;
+
 		struct ffp_settings
 		{
 			bool enabled = true;
