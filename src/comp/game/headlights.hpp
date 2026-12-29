@@ -6,7 +6,17 @@
 // Where the cars have their lamps, for driving at night. The game has no lights at all.
 namespace comp::game::headlights
 {
-	constexpr uint32_t ADDR_g_bodies = 0x005C226Cu;              // ign_object*, one per car
+	constexpr uint32_t ADDR_g_bodies = 0x005C226Cu;              // placement*, one per car
+	constexpr uint32_t ADDR_g_carCount = 0x00600650u;
+
+	// Where the game wants a car's body to be. It copies this into the object with MoveObject, 0x0044B2A0.
+	struct placement
+	{
+		const ign_object* object;
+		int32_t pos[3], rot[3];
+		int32_t active;
+	};
+	static_assert(sizeof(placement) == 0x20, "placement layout drifted");
 
 	// Centre and half size of a lamp on one side of the car; the other side mirrors it. In the space of the car's body: x forward, y up.
 	struct lamp { float x, y, z, half_width, half_height; };
@@ -35,9 +45,14 @@ namespace comp::game::headlights
 	// Which car's body this is, or -1.
 	inline int32_t car_of(const ign_object* obj)
 	{
-		const auto offset = reinterpret_cast<uintptr_t>(obj) - wheels::value<uintptr_t>(ADDR_g_bodies);
-		return offset < wheels::MAX_CARS * sizeof(ign_object) && offset % sizeof(ign_object) == 0
-			? static_cast<int32_t>(offset / sizeof(ign_object)) : -1;
+		const auto* bodies = wheels::value<const placement*>(ADDR_g_bodies);
+		const auto count = bodies ? (std::min)(wheels::value<int32_t>(ADDR_g_carCount), static_cast<int32_t>(wheels::MAX_CARS)) : 0;
+		for (int32_t i = 0; i < count; ++i) {
+			if (bodies[i].object == obj) {
+				return i;
+			}
+		}
+		return -1;
 	}
 
 	inline const car* type_of(const int32_t car)
