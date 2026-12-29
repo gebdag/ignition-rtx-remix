@@ -190,15 +190,12 @@ namespace comp::game::normals
 		};
 
 		void clear() { m_meshes.clear(); }
-		bool knows(const ign_mesh* mesh) const { return m_meshes.contains(mesh); }
 		size_t size() const { return m_meshes.size(); }
 		size_t patches() const { return m_patches; }
 
 		struct placed { const ign_mesh* mesh; point at; bool ground; };
 
-		// Calls changed(mesh) for each mesh that was known with something else.
-		template <typename Changed>
-		void build(const std::vector<placed>& meshes, const float cos_limit, Changed&& changed)
+		void build(const std::vector<placed>& meshes, const float cos_limit)
 		{
 			std::vector<point> corners;
 			std::vector<size_t> first;
@@ -226,7 +223,6 @@ namespace comp::game::normals
 			std::vector<seams::patch> patches;
 			seams::find(ground, solid, patches);
 
-			auto old = std::move(m_meshes);
 			m_meshes.clear();
 			for (size_t i = 0; i < meshes.size(); ++i)
 			{
@@ -256,16 +252,6 @@ namespace comp::game::normals
 					to.at[k] = { static_cast<float>(p.at[k].x - at.x), static_cast<float>(p.at[k].y - at.y), static_cast<float>(p.at[k].z - at.z) };
 				}
 				++m_patches;
-			}
-			const auto same = [](const auto& a, const auto& b) {
-				return a.size() == b.size() && (a.empty() || memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
-			};
-			for (const auto& [mesh, e] : m_meshes)
-			{
-				const auto it = old.find(mesh);
-				if (it != old.end() && (!same(it->second.corners, e.corners) || !same(it->second.patches, e.patches))) {
-					changed(mesh);
-				}
 			}
 		}
 

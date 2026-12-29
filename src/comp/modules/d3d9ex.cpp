@@ -1,5 +1,6 @@
 ﻿// IDirect3DDevice9 proxy — thin delegation hub for all 119 vtable methods.
 #include "std_include.hpp"
+#include "comp/game/frame_times.hpp"
 #include "d3d9ex.hpp"
 #include "../d3d9_proxy.hpp"
 
@@ -153,7 +154,12 @@ namespace comp
 			inject->on_present();
 		}
 		screen_fit::on_present();
-		auto hr = m_pIDirect3DDevice9->Present(pSourceRect, pDestRect, hDestWindowOverride, pDirtyRegion);
+		HRESULT hr;
+		{
+			const game::frame_times::scope timed(game::frame_times::present);
+			hr = m_pIDirect3DDevice9->Present(pSourceRect, pDestRect, hDestWindowOverride, pDirtyRegion);
+		}
+		game::frame_times::end_frame();
 		if (auto* t = tracer::get()) t->on_present();
 		return hr;
 	}

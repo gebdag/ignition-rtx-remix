@@ -1,6 +1,7 @@
 #include "std_include.hpp"
 
 #include "ignition_inject.hpp"
+#include "comp/game/frame_times.hpp"
 #include "../game/aerial.hpp"
 #include "../game/headlights.hpp"
 #include "../game/props.hpp"
@@ -107,6 +108,7 @@ namespace comp
 		void __cdecl hk_transform_all_objects()
 		{
 			if (const auto self = ignition_inject::get()) {
+				const game::frame_times::scope timed(game::frame_times::capture);
 				self->capture_scene();
 			}
 
@@ -1595,8 +1597,9 @@ namespace comp
 		return true;
 	}
 
-	// Smooths the whole track in one go. It has to happen before its first piece is drawn: Remix takes
-	// the normals of a shape once, and looks again only when its positions change.
+	// Smooths the whole track in one go, once when it is loaded: it takes some 30 ms. It has to happen before its first
+	// piece is drawn: Remix takes the normals of a shape once, and looks again only when its positions change. What the
+	// game adds during the race, smoke and dust for the most part, touches nothing and is smoothed on its own.
 	void ignition_inject::smooth_level()
 	{
 		std::vector<game::normals::field::placed> pieces;
@@ -1615,20 +1618,12 @@ namespace comp
 			}
 		});
 
-		const auto known = m_level_normals.size();
-		m_level_normals.build(pieces, s_smooth_cos_threshold, [this](const game::ign_mesh* mesh)
-		{
-			if (const auto it = m_geometry.find(const_cast<game::ign_mesh*>(mesh)); it != m_geometry.end()) {
-				it->second.signature = 0;            // fills it again
-			}
-		});
-		if (!known) {
-			shared::common::log("Ignition", std::format("smoothed normals of {} track meshes, filled gaps with {} triangles",
-				pieces.size(), m_level_normals.patches()),
-				shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
-			shared::common::log("Ignition", std::format("{} track meshes have prop replacements, {} props in total", with_props, props),
-				shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
-		}
+		m_level_normals.build(pieces, s_smooth_cos_threshold);
+		shared::common::log("Ignition", std::format("smoothed normals of {} track meshes, filled gaps with {} triangles",
+			pieces.size(), m_level_normals.patches()),
+			shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
+		shared::common::log("Ignition", std::format("{} track meshes have prop replacements, {} props in total", with_props, props),
+			shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
 	}
 
 	// The mod's list of things on the tracks that it replaces.
@@ -1794,19 +1789,8 @@ namespace comp
 			}
 		}
 
-		if (s_smooth_normals)
-		{
-			// Everything that is drawn comes from the same grid, so after this all of it is known.
-			for (int32_t i = 0; i < scene->object_count; ++i)
-			{
-				const auto obj = objects[i];
-				if (obj && obj->mesh && game::object_is_unrotated(obj) && !m_level_normals.knows(obj->mesh) && !game::aerial::is(obj->mesh) && !game::weather::is_drops(obj->mesh)
-					&& obj->mesh->vertex_count > 0 && obj->mesh->vertex_count <= MAX_SANE_VERTICES
-					&& obj->mesh->face_count > 0 && obj->mesh->face_count <= MAX_SANE_FACES) {
-					smooth_level();
-					break;
-				}
-			}
+		if (s_smooth_normals && std::exchange(m_smoothed_level, m_level) != m_level) {
+			smooth_level();
 		}
 
 		for (int32_t i = 0; i < scene->object_count; ++i) {
@@ -1934,7 +1918,7 @@ namespace comp
 					pieces.push_back({ i.mesh, { lroundf(i.world._41), lroundf(i.world._42), lroundf(i.world._43) }, i.ground });
 				}
 			}
-			m_menu_normals.build(pieces, s_smooth_cos_threshold, [](const game::ign_mesh*) {});
+			m_menu_normals.build(pieces, s_smooth_cos_threshold);
 		}
 
 		for (const auto& i : m_menu.instances)
@@ -2324,22 +2308,13 @@ namespace comp
 			const auto now = GetTickCount64();
 			if (m_rate_window_start == 0) {
 				m_rate_window_start = now;
-				m_rate_presents = m_presents;
-				m_rate_captures = m_captures;
 			}
 			else if (now - m_rate_window_start >= 2000)
 			{
-				const double secs = static_cast<double>(now - m_rate_window_start) / 1000.0;
-				shared::common::log("IgnRate", std::format(
-					"presents/s={:.1f} avgSubmit={:.2f}ms (logic is fixed 36 Hz; "
-					"submit is our own cost, the rest is game + nGlide + Remix)",
-					(m_presents - m_rate_presents) / secs,
-					m_submit_ms_total / (m_presents - m_rate_presents ? m_presents - m_rate_presents : 1)),
-					shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
+				if (const auto report = game::frame_times::take_report(); !report.empty()) {
+					shared::common::log("IgnRate", report, shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
+				}
 				m_rate_window_start = now;
-				m_rate_presents = m_presents;
-				m_rate_captures = m_captures;
-				m_submit_ms_total = 0.0;
 			}
 		}
 
@@ -2782,18 +2757,26 @@ namespace comp
 		// queue is only complete once the last one has been merged, so a car's road may still
 		// be missing while the passes are arriving.
 		// The lean first, since it changes how deep the body sits.
-		limit_body_lean();
-		apply_ground_lift();
+		{
+			const game::frame_times::scope timed(game::frame_times::ground);
+			limit_body_lean();
+			apply_ground_lift();
+		}
 		// Last, since both know a car by its wheels all standing alike.
 		for (auto& i : m_queue) {
 			game::wheels::turn(i.world, i.steering);
 			i.steering = {};
 		}
 		if (!m_menu_shown) {
+			const game::frame_times::scope timed(game::frame_times::merge);
 			add_own_rain();
 			merge_track();
 		}
-		comp::weather::update(m_menu_shown);
+		{
+			const game::frame_times::scope timed(game::frame_times::weather);
+			comp::weather::update(m_menu_shown);
+		}
+		const game::frame_times::scope timed_submit(game::frame_times::submit);
 
 		// nGlide owns the device for the rest of the frame, so every state this replay
 		// touches is captured and put back afterwards.
@@ -2810,9 +2793,6 @@ namespace comp
 			screen_fit::s_submitting = false;
 			return;
 		}
-
-		LARGE_INTEGER submit_begin{};
-		QueryPerformanceCounter(&submit_begin);
 
 		// nGlide renders into an offscreen target and blits it to the back buffer once per
 		// frame (the census shows exactly one StretchRect and three SetRenderTarget calls per
@@ -2955,12 +2935,6 @@ namespace comp
 		m_state_block->Apply();
 		screen_fit::s_submitting = false;
 		screen_fit::on_world_submitted();
-
-		LARGE_INTEGER submit_end{}, freq{};
-		QueryPerformanceCounter(&submit_end);
-		QueryPerformanceFrequency(&freq);
-		m_submit_ms_total += static_cast<double>(submit_end.QuadPart - submit_begin.QuadPart)
-			* 1000.0 / static_cast<double>(freq.QuadPart);
 
 		if (!m_logged_first_submit)
 		{

@@ -347,6 +347,7 @@ namespace comp
 		bool m_batches_dirty = false;
 		uint32_t m_batch_builds = 0;
 		uint32_t m_level = 0;                                           // the last s_level seen
+		uint32_t m_smoothed_level = 0;                                  // the one m_level_normals is for
 
 		// Textures arrive before a device exists, so the raw 8bpp page is kept and converted on
 		// first use. `tile` cuts one 64x64 frame out of the page instead of returning the whole
@@ -525,9 +526,6 @@ namespace comp
 		uint32_t m_submits = 0;
 		uint32_t m_presents = 0;
 		uint64_t m_rate_window_start = 0;
-		uint32_t m_rate_presents = 0;
-		uint32_t m_rate_captures = 0;
-		double m_submit_ms_total = 0.0;
 
 		// Recorded once and re-captured per frame rather than rebuilt.
 		IDirect3DStateBlock9* m_state_block = nullptr;
