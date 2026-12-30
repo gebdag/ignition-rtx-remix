@@ -4,6 +4,7 @@
 #include "comp/game/frame_times.hpp"
 #include "../game/aerial.hpp"
 #include "../game/headlights.hpp"
+#include "../game/remix_hash.hpp"
 #include "../game/props.hpp"
 #include "../game/weather.hpp"
 #include "../game/wheels.hpp"
@@ -1647,15 +1648,34 @@ namespace comp
 		return settings::on(settings::replace_props) ? list : none;
 	}
 
-	void ignition_inject::queue_props(IDirect3DDevice9* dev, const mesh_geometry& piece, const D3DMATRIX& world)
+	// Whether a mod has a version of this asset with its lamps off.
+	bool ignition_inject::has_unlit(const uint32_t asset)
+	{
+		static const auto found = [] {
+			const uint32_t white = 0xFFFFFFFFu;
+			const auto texture = game::remix_hash::texture(&white, sizeof(white));
+			std::vector<bool> out;
+			for (uint32_t i = 0; i < track_props().assets(); ++i) {
+				const auto corners = game::props::stand_in(i + game::props::UNLIT);
+				out.push_back(names_in_mods().contains(texture ^ game::remix_hash::geometry(corners.data(), corners.size(), sizeof(corners[0]))));
+			}
+			shared::common::log("Ignition", std::format("{} of {} prop types have lights that are off during the day", std::ranges::count(out, true), out.size()),
+				shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
+			return out;
+		}();
+		return asset < found.size() && found[asset];
+	}
+
+	void ignition_inject::queue_props(IDirect3DDevice9* dev, const mesh_geometry& piece, const D3DMATRIX& world, const bool night)
 	{
 		const auto* from = piece.props_from;
 		for (const auto& p : piece.props->places)
 		{
-			auto& geo = m_stand_ins[p.asset];
+			const uint32_t asset = !night && has_unlit(p.asset) ? p.asset + game::props::UNLIT : p.asset;
+			auto& geo = m_stand_ins[asset];
 			if (!geo.vertex_buffer)
 			{
-				const auto corners = game::props::stand_in(p.asset);
+				const auto corners = game::props::stand_in(asset);
 				std::vector<ffp_vertex> v;
 				for (const auto& c : corners) {
 					v.push_back({ c[0], c[1], c[2], 0.0f, 1.0f, 0.0f, 0.0f, 0.0f });
@@ -1862,7 +1882,7 @@ namespace comp
 				++m_obj_extract_failed;
 			}
 			if (geo && geo->props) {
-				queue_props(dev, *geo, world);
+				queue_props(dev, *geo, world, comp::weather::chosen_time() == comp::weather::daytime::night);
 			}
 
 			if (geo && geo->triangle_count) {
@@ -1925,7 +1945,7 @@ namespace comp
 		{
 			const auto geo = geometry_for(i.mesh, i.type == menu_scene::kind::loose);
 			if (geo && geo->props) {
-				queue_props(dev, *geo, i.world);
+				queue_props(dev, *geo, i.world, false);       // it is always day there
 			}
 			if (geo && geo->triangle_count) {
 				m_queue.push_back({ geo, i.world, 0, i.type == menu_scene::kind::car,

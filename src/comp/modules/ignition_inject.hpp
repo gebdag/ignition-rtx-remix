@@ -309,7 +309,8 @@ namespace comp
 
 		mesh_geometry* geometry_for(game::ign_mesh* mesh, bool mover = false);
 		bool upload(IDirect3DDevice9* dev, mesh_geometry& geo);
-		void queue_props(IDirect3DDevice9* dev, const mesh_geometry& piece, const D3DMATRIX& world);
+		void queue_props(IDirect3DDevice9* dev, const mesh_geometry& piece, const D3DMATRIX& world, bool night);
+		static bool has_unlit(uint32_t asset);
 		bool fill_geometry(const game::ign_mesh* mesh, bool mover, mesh_geometry& geo);
 		static ffp_vertex continue_triangle(const ffp_vertex (&t)[3], float x, float y, float z);
 		static float facing(const ffp_vertex (&a)[3], const ffp_vertex (&b)[3]);
@@ -333,6 +334,7 @@ namespace comp
 		void build_batches();
 		void learn_motion(const game::ign_mesh* mesh, mesh_geometry& now, const mesh_geometry& before);
 		bool still(const game::ign_mesh* mesh, const mesh_part& part) const;
+		static const std::unordered_set<uint64_t>& names_in_mods();
 		bool named_by_a_mod(const mesh_geometry& geo, const mesh_part& part);
 		void forget_batches();
 

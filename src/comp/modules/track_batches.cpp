@@ -73,8 +73,8 @@ namespace comp
 		}
 	}
 
-	// Whether an installed mod has something for this draw, which it can only get when it is not joined to others.
-	bool ignition_inject::named_by_a_mod(const mesh_geometry& geo, const mesh_part& part)
+	// The hashes of all draws that the installed mods have something for.
+	const std::unordered_set<uint64_t>& ignition_inject::names_in_mods()
 	{
 		static const auto names = [] {
 			auto found = game::remix_hash::named_in(std::filesystem::path(shared::globals::root_path) / "rtx-remix" / "mods");
@@ -82,6 +82,13 @@ namespace comp
 				shared::common::LOG_TYPE::LOG_TYPE_DEFAULT, true);
 			return found;
 		}();
+		return names;
+	}
+
+	// Whether an installed mod has something for this draw, which it can only get when it is not joined to others.
+	bool ignition_inject::named_by_a_mod(const mesh_geometry& geo, const mesh_part& part)
+	{
+		const auto& names = names_in_mods();
 		if (names.empty()) {
 			return false;
 		}

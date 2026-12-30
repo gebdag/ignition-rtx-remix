@@ -56,6 +56,10 @@ namespace comp::game::props
 		return { a, b, c, a, d, b, b, d, c, c, d, a };
 	}
 
+	// What a mod replaces by a version with its lamps off has a second stand-in, drawn except at night. It has this added to its
+	// number, which is more than any asset's.
+	constexpr uint32_t UNLIT = 1024;
+
 	class file
 	{
 	public:
@@ -68,7 +72,7 @@ namespace comp::game::props
 			const auto read = [&in](void* to, const size_t bytes) { return static_cast<bool>(in.read(static_cast<char*>(to), static_cast<std::streamsize>(bytes))); };
 			char magic[4]{};
 			uint32_t count[2]{};
-			if (!read(magic, 4) || memcmp(magic, "IGP2", 4) != 0 || !read(count, 8) || count[0] > 1024 || count[1] > 65536) {
+			if (!read(magic, 4) || memcmp(magic, "IGP2", 4) != 0 || !read(count, 8) || count[0] > UNLIT || count[1] > 65536) {
 				return false;
 			}
 			std::unordered_map<uint64_t, piece> all;
