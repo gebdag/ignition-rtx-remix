@@ -572,6 +572,7 @@ namespace comp
 		m_textures.clear();
 		m_texture_pages.clear();
 
+		if (m_rain_texture) { m_rain_texture->Release(); m_rain_texture = nullptr; }
 		if (m_sprite_buffer) { m_sprite_buffer->Release(); m_sprite_buffer = nullptr; }
 		m_sprite_buffer_verts = 0;
 
@@ -660,11 +661,8 @@ namespace comp
 
 		if (game::weather::is_drops(mesh))
 		{
-			// Snow is sprites and leaves nothing here.
-			const int32_t colour = game::weather::build_rain(mesh, out);
-			const game::face_material thin{ game::face_blend::alpha, 0x50, false };
-			parts.push_back({ 0, game::get_color_table()[colour & 0xFF] & 0x00FFFFFFu, false, thin, NO_TILE, 0, static_cast<uint32_t>(out.size() / 3) });
-			return !out.empty();
+			// Rain is drawn by submit_rain and snow is sprites.
+			return false;
 		}
 
 		// Gathered first, then sorted by selector so that each texture becomes one draw.
@@ -922,7 +920,7 @@ namespace comp
 		if (!shared) {
 			shared = m_menu_normals.find(mesh);
 		}
-		geo.two_sided = game::aerial::is(mesh) || game::weather::is_drops(mesh) || game::weather::is_bolt(mesh);
+		geo.two_sided = game::aerial::is(mesh) || game::weather::is_bolt(mesh);
 		geo.props = track_props().find(mesh);
 		std::vector<uint16_t> plate;
 		if (geo.props)
@@ -1782,6 +1780,7 @@ namespace comp
 			m_scene_valid = true;
 			m_queue.clear();
 			m_sprites.clear();
+			m_rain.clear();
 			m_queued_objects.clear();
 		}
 		else
@@ -1891,6 +1890,10 @@ namespace comp
 
 			const D3DMATRIX world = build_world(obj);
 			collect_sprites(obj, world);
+			if (drops) {
+				collect_rain(mesh, world);
+				return;
+			}
 
 			const auto geo = geometry_for(mesh, game::id_is_mover(obj->type));
 			if (!geo || (!geo->triangle_count && !geo->props)) {
@@ -1901,7 +1904,7 @@ namespace comp
 			}
 
 			if (geo && geo->triangle_count) {
-				m_queue.push_back({ geo, world, obj->tex_page, !game::object_is_unrotated(obj), drops });
+				m_queue.push_back({ geo, world, obj->tex_page, !game::object_is_unrotated(obj) });
 				m_queue.back().steering = steering;
 				m_queue.back().car = game::headlights::car_of(obj);
 				if (may_merge(obj)) {
@@ -1929,6 +1932,7 @@ namespace comp
 
 		m_queue.clear();
 		m_sprites.clear();
+		m_rain.clear();
 		m_queued_objects.clear();
 		menu_scene::build(m_menu);
 
@@ -2420,6 +2424,7 @@ namespace comp
 		m_menu_shown = false;
 		m_queue.clear();
 		m_sprites.clear();
+		m_rain.clear();
 
 		// Viewport counting is NOT reset here. Present is the frame boundary; resetting
 		// mid-frame lets a second RenderScene in the same frame pass as viewport 0 and replace
@@ -2648,10 +2653,6 @@ namespace comp
 		if (mesh->face_count <= 0) {
 			return;
 		}
-		auto* geo = geometry_for(const_cast<game::ign_mesh*>(mesh));
-		if (!geo || !geo->triangle_count) {
-			return;
-		}
 		const double fallen = std::fmod(static_cast<double>(GetTickCount64()) / 1000.0 * rain::FALL, rain::HEIGHT);
 		for (int i = 0; i < 9; ++i)
 		{
@@ -2660,8 +2661,93 @@ namespace comp
 			world._41 = static_cast<float>((std::floor(m_scene.cam_x / rain::SQUARE) + i % 3 - 1) * rain::SQUARE);
 			world._42 = static_cast<float>(m_scene.cam_y - rain::HEIGHT / 2 - fallen);
 			world._43 = static_cast<float>((std::floor(m_scene.cam_z / rain::SQUARE) + i / 3 - 1) * rain::SQUARE);
-			m_queue.push_back({ geo, world, 0, false, true });
+			collect_rain(mesh, world);
 		}
+	}
+
+	void ignition_inject::collect_rain(const game::ign_mesh* mesh, const D3DMATRIX& world)
+	{
+		game::weather::for_each_streak(mesh, [&](const auto& upper, const auto& lower) {
+			m_rain.push_back({ { upper[0] + world._41, upper[1] + world._42, upper[2] + world._43 },
+				{ lower[0] + world._41, lower[1] + world._42, lower[2] + world._43 } });
+		});
+	}
+
+	void ignition_inject::submit_rain(IDirect3DDevice9* dev, const D3DMATRIX& view)
+	{
+		constexpr float WIDTH = 4.5f / 640.0f;                   // of the picture, as the game's lines come out
+		constexpr float NEAREST = 30.0f, FARTHEST = 2500.0f;
+		constexpr int TEXELS = 32;
+		const double zoom = m_scene.zoom != 0.0 ? fabs(m_scene.zoom) : 1.0;
+		const auto focal = static_cast<float>(m_scene.focal_x * zoom);
+		if (m_rain.empty() || focal <= 0.0f) {
+			return;
+		}
+		if (!m_rain_texture)
+		{
+			D3DLOCKED_RECT rect{};
+			if (FAILED(dev->CreateTexture(4, TEXELS, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &m_rain_texture, nullptr))
+				|| FAILED(m_rain_texture->LockRect(0, &rect, nullptr, 0))) {
+				return;
+			}
+			for (int y = 0; y < TEXELS; ++y)
+			{
+				auto* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(rect.pBits) + y * rect.Pitch);
+				const auto share = static_cast<uint32_t>(y * 255 / (TEXELS - 1));
+				std::fill_n(row, 4, 0xFF0000FFu | (share << 16) | (share << 8));
+			}
+			m_rain_texture->UnlockRect(0);
+		}
+
+		const float half = WIDTH * 0.5f * 640.0f / focal;        // for each unit of distance
+		m_rain_vertices.clear();
+		for (const auto& s : m_rain)
+		{
+			// both ends as the camera sees them
+			float seen[2][3];
+			const float* ends[2] = { s.upper, s.lower };
+			for (int e = 0; e < 2; ++e) {
+				for (int k = 0; k < 3; ++k) {
+					seen[e][k] = ends[e][0] * view.m[0][k] + ends[e][1] * view.m[1][k] + ends[e][2] * view.m[2][k] + view.m[3][k];
+				}
+			}
+			if (seen[0][2] < NEAREST || seen[1][2] < NEAREST || seen[0][2] > FARTHEST) {
+				continue;
+			}
+			float ax = seen[1][0] / seen[1][2] - seen[0][0] / seen[0][2], ay = seen[1][1] / seen[1][2] - seen[0][1] / seen[0][2];
+			const float length = sqrtf(ax * ax + ay * ay);
+			if (length < 1e-5f) {
+				continue;
+			}
+			ax /= length; ay /= length;
+
+			ffp_vertex corner[4]{};
+			for (int c = 0; c < 4; ++c)
+			{
+				const int e = c / 2;
+				const float side = (c == 1 || c == 2 ? 1.0f : -1.0f) * half * seen[e][2], x = -ay * side, y = ax * side;
+				corner[c].x = ends[e][0] + view._11 * x + view._12 * y;
+				corner[c].y = ends[e][1] + view._21 * x + view._22 * y;
+				corner[c].z = ends[e][2] + view._31 * x + view._32 * y;
+				corner[c].nx = -view._13; corner[c].ny = -view._23; corner[c].nz = -view._33;
+				corner[c].u = side > 0.0f ? 1.0f : 0.0f;
+				corner[c].v = e ? 1.0f - 0.5f / TEXELS : 0.5f / TEXELS;
+			}
+			for (const int c : { 0, 1, 2, 0, 2, 3 }) {
+				m_rain_vertices.push_back(corner[c]);
+			}
+		}
+		if (m_rain_vertices.empty()) {
+			return;
+		}
+		D3DMATRIX world{};
+		world._11 = world._22 = world._33 = world._44 = 1.0f;
+		dev->SetTransform(D3DTS_WORLD, &world);
+		dev->SetTexture(0, m_rain_texture);
+		// It shines by itself in Remix, so in the dark it needs less.
+		const uint8_t strength = comp::weather::chosen_time() == comp::weather::daytime::night ? 0x20 : 0x48;
+		apply_material(dev, { game::face_blend::additive, strength, false }, 0x00FFFFFFu);
+		dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(m_rain_vertices.size() / 3), m_rain_vertices.data(), sizeof(ffp_vertex));
 	}
 
 	// Two spot lights in front of every car. Remix turns the lights of Direct3D 9 into its own. Returns how many there are.
@@ -2961,6 +3047,7 @@ namespace comp
 		if (!m_sprites.empty()) {
 			submit_sprites(dev, view);
 		}
+		submit_rain(dev, view);
 		s_injecting = false;
 
 		for (DWORD i = 0; i < lights; ++i) {

@@ -296,6 +296,10 @@ namespace comp
 		// Expands m_sprites into camera-facing quads and draws them. Separate from the mesh path
 		// because the geometry is per-frame and the world transform is identity.
 		void submit_sprites(IDirect3DDevice9* dev, const D3DMATRIX& view);
+
+		// The lines of falling rain, gathered in world space and drawn as strips that face the camera.
+		void collect_rain(const game::ign_mesh* mesh, const D3DMATRIX& world);
+		void submit_rain(IDirect3DDevice9* dev, const D3DMATRIX& view);
 		static void build_view(const game::ign_scene& scene, D3DMATRIX& out);
 		bool build_projection(IDirect3DDevice9* dev, D3DMATRIX& out) const;
 		static D3DMATRIX build_world(const game::ign_object* obj);
@@ -399,6 +403,11 @@ namespace comp
 		std::unordered_map<game::ign_mesh*, mesh_geometry> m_geometry;
 		std::unordered_map<uint32_t, mesh_geometry> m_stand_ins;        // by asset, see game/props.hpp
 		game::normals::field m_level_normals, m_menu_normals;
+
+		struct rain_streak { float upper[3], lower[3]; };
+		std::vector<rain_streak> m_rain;
+		std::vector<ffp_vertex> m_rain_vertices;
+		IDirect3DTexture9* m_rain_texture = nullptr;
 
 		std::vector<sprite_instance> m_sprites;
 		std::vector<ffp_vertex> m_sprite_vertices;

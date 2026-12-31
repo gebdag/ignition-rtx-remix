@@ -114,41 +114,26 @@ namespace comp::game::weather
 
 	inline bool is_bolt(const ign_mesh* mesh) { return mesh == reinterpret_cast<const ign_mesh*>(rebase(ADDR_boltMesh)); }
 
-	// Rain is lines, which nothing can be traced against: each becomes two thin crossed strips. y up, in the mesh's own space.
-	// Returns the colour's index in the palette.
-	template <typename vertex>
-	int32_t build_rain(const ign_mesh* mesh, std::vector<vertex>& out)
+	// Rain is lines, from blue at the upper end to white at the lower one, drawn over the picture at half strength and as wide far
+	// away as they are up close (0x00451910). Calls f(upper, lower) for each, y up, in the mesh's own space. Snow is sprites.
+	template <typename Function>
+	void for_each_streak(const ign_mesh* mesh, Function&& f)
 	{
-		constexpr float HALF_WIDTH = 0.35f;
 		constexpr uint32_t OP_LINE = 0x0D;
-		struct line { int32_t opcode, a, b, opacity_a, opacity_b, colour; };
+		struct line { int32_t opcode, a, b, depth_a, depth_b, colour; };
 
-		int32_t colour = 0;
 		const auto* v = mesh_vertices(mesh);
-		const auto* f = static_cast<const line*>(mesh_faces(mesh));
-		for (int32_t i = 0; i < mesh->face_count && (static_cast<uint32_t>(f[i].opcode) & 0xFFu) == OP_LINE; ++i)
+		const auto* l = static_cast<const line*>(mesh_faces(mesh));
+		for (int32_t i = 0; i < mesh->face_count && (static_cast<uint32_t>(l[i].opcode) & 0xFFu) == OP_LINE; ++i)
 		{
-			if (f[i].a < 0 || f[i].b < 0 || f[i].a >= mesh->vertex_count || f[i].b >= mesh->vertex_count) {
+			if (l[i].a < 0 || l[i].b < 0 || l[i].a >= mesh->vertex_count || l[i].b >= mesh->vertex_count) {
 				continue;
 			}
-			colour = f[i].colour;
-			const auto &p = v[f[i].a], &q = v[f[i].b];
-			for (int side = 0; side < 2; ++side)
-			{
-				const float dx = side ? 0.0f : HALF_WIDTH, dz = side ? HALF_WIDTH : 0.0f;
-				const auto corner = [&](const auto& at, const float s) {
-					vertex c{};
-					c.x = static_cast<float>(at.x) + s * dx; c.y = static_cast<float>(-at.y); c.z = static_cast<float>(at.z) + s * dz;
-					c.nx = side ? 1.0f : 0.0f; c.nz = side ? 0.0f : 1.0f;
-					return c;
-				};
-				const vertex a = corner(p, -1.0f), b = corner(p, 1.0f), c = corner(q, 1.0f), d = corner(q, -1.0f);
-				for (const auto& e : { a, b, c, a, c, d }) {
-					out.push_back(e);
-				}
-			}
+			const auto point = [&](const int32_t n) {
+				return std::array{ static_cast<float>(v[n].x), static_cast<float>(-v[n].y), static_cast<float>(v[n].z) };
+			};
+			f(point(l[i].a), point(l[i].b));
 		}
-		return colour;
 	}
 
 	// Calls f(x, y, z) for every bolt that has struck since the last call, in world space.
