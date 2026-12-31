@@ -11,6 +11,7 @@
 #include "basic_sky.hpp"
 #include "weather.hpp"
 #include "weather_select.hpp"
+#include "water.hpp"
 #include "overlay.hpp"
 #include "screen_fit.hpp"
 #include "smooth_motion.hpp"
@@ -562,6 +563,7 @@ namespace comp
 			if (geo.vertex_buffer) geo.vertex_buffer->Release();
 		}
 		m_stand_ins.clear();
+		water::release();
 		forget_batches();
 
 		for (auto& [id, tex] : m_textures) {
@@ -1707,6 +1709,19 @@ namespace comp
 				for (int c = 0; c < 4; ++c) {
 					at.m[r][c] = in.m[r][0] * world.m[0][c] + in.m[r][1] * world.m[1][c] + in.m[r][2] * world.m[2][c] + in.m[r][3] * world.m[3][c];
 				}
+			}
+			if (water::is_bed(p.asset))
+			{
+				// it hangs on many pieces, whose corners do not all lie on whole numbers
+				for (int c = 0; c < 3; ++c) {
+					at.m[3][c] = roundf(at.m[3][c]);
+				}
+				if (!water::place(at)) {
+					continue;
+				}
+			}
+			else {
+				water::float_on(p.asset, at);
 			}
 			m_queue.push_back({ &geo, at, 0, false, true });
 		}
@@ -2935,6 +2950,8 @@ namespace comp
 				}
 			}
 		}
+		water::draw(dev);
+
 		// After the world, so translucent particles composite over it.
 		m_last_sprites = 0;
 		dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);

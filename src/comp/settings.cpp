@@ -23,6 +23,7 @@ namespace comp::settings
 				{ "Ignition", "MergeTrack", GRAPHICS, "Merge draw calls", "Batches static track geometry that shares a texture. Meshes replaced by a mod are "
 				  "never merged. Turn this off to capture individual track meshes.", toggle, at_once, 1 },
 				{ "Ignition", "ReplaceProps", GRAPHICS, "Prop replacements", "Uses the installed mod's trees, cacti, cones, street lights and other props.", toggle, at_once, 1 },
+				{ "Ignition", "WaterWaves", GRAPHICS, "Water waves", "Moves the water on the Caribbean track, if the installed mod has it. Off keeps the surface flat.", toggle, at_once, 1 },
 				{ "Ignition", "SmoothNormals", GRAPHICS, "Smooth normals", "Generates vertex normals and closes gaps between track pieces.", toggle, next_race, 1 },
 				{ "Ignition", "SmoothAngleDegrees", GRAPHICS, "Crease angle", "Edges sharper than this angle keep hard shading.", number, next_race, 60, 0, 180, "%.0f degrees" },
 				{ "Ignition", "FovScale", GRAPHICS, "FOV scale", "1 is the original field of view. Lower values widen it.", number, at_once, 1, 0.5f, 2, "%.2f" },
