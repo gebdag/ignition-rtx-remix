@@ -60,7 +60,7 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 6. Go to the `BALTAZAR\DATA` folder.
 7. Make backup copies of `DEFAULT2.PSQ` and `TEST2.PFM` and rename the files `DEFAULT.PSQ` and `TEST.PFM` respectively.
 8. Set graphics options via the nGlide Configurator (Start menu > nGlide > nGlide Configurator).
-9. Add `rtx.sceneScale = 0.2176` to `rtx.conf`. One metre is 21.76 units in this game. Also add `exposeRemixApi = True` to `.trex\bridge.conf`. The Numos sky needs it for time of day and weather, the built-in sky for darker nights and storms. For less input lag also add `presentSemaphoreMaxFrames = 1` there; by default up to three finished frames can wait in line. If the mod has water, also add `rtx.animatedWaterTextures = 0x273EC9136142E75B` to `rtx.conf`, which makes the small ripples move.
+9. Add `rtx.sceneScale = 0.2176` to `rtx.conf`. One metre is 21.76 units in this game. Also add `exposeRemixApi = True` to `.trex\bridge.conf`. The Numos sky needs it for time of day and weather, the built-in sky for darker nights and storms. For less input lag also add `presentSemaphoreMaxFrames = 1` there; by default up to three finished frames can wait in line. If the mod has water, also add `rtx.animatedWaterTextures = 0x273EC9136142E75B` to `rtx.conf`, which makes the small ripples move. If the mod has clouds, add `rtx.particles.skyAmbientScale = 1.8` to `rtx.conf`, which gives them their full brightness with the Numos sky.
 10. Start the game via `Ign_3dfx.exe`. Press F4 to change settings.
 
 ## Building
