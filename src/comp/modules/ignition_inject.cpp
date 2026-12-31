@@ -12,6 +12,7 @@
 #include "weather.hpp"
 #include "weather_select.hpp"
 #include "water.hpp"
+#include "rain.hpp"
 #include "overlay.hpp"
 #include "screen_fit.hpp"
 #include "smooth_motion.hpp"
@@ -564,6 +565,7 @@ namespace comp
 		}
 		m_stand_ins.clear();
 		water::release();
+		rain::release();
 		forget_batches();
 
 		for (auto& [id, tex] : m_textures) {
@@ -1781,6 +1783,7 @@ namespace comp
 			m_queue.clear();
 			m_sprites.clear();
 			m_rain.clear();
+			m_rain_amount = 0.0f;
 			m_queued_objects.clear();
 		}
 		else
@@ -1890,8 +1893,16 @@ namespace comp
 
 			const D3DMATRIX world = build_world(obj);
 			collect_sprites(obj, world);
-			if (drops) {
-				collect_rain(mesh, world);
+			if (drops)
+			{
+				if (game::weather::of_level() == game::weather::kind::rain)
+				{
+					// The game adds streaks one by one until it has all of them.
+					m_rain_amount = std::max(m_rain_amount, static_cast<float>(mesh->face_count) / (game::weather::own_rain::STREAKS * 2));
+					if (settings::on(settings::original_rain)) {
+						collect_rain(mesh, world);
+					}
+				}
 				return;
 			}
 
@@ -1933,6 +1944,7 @@ namespace comp
 		m_queue.clear();
 		m_sprites.clear();
 		m_rain.clear();
+		m_rain_amount = 0.0f;
 		m_queued_objects.clear();
 		menu_scene::build(m_menu);
 
@@ -2425,6 +2437,7 @@ namespace comp
 		m_queue.clear();
 		m_sprites.clear();
 		m_rain.clear();
+		m_rain_amount = 0.0f;
 
 		// Viewport counting is NOT reset here. Present is the frame boundary; resetting
 		// mid-frame lets a second RenderScene in the same frame pass as viewport 0 and replace
@@ -2649,7 +2662,12 @@ namespace comp
 	void ignition_inject::add_own_rain()
 	{
 		namespace rain = game::weather::own_rain;
-		const auto* mesh = rain::fill(comp::weather::own_rain());
+		const float amount = comp::weather::own_rain();
+		m_rain_amount = std::max(m_rain_amount, amount);
+		if (!settings::on(settings::original_rain)) {
+			return;
+		}
+		const auto* mesh = rain::fill(amount);
 		if (mesh->face_count <= 0) {
 			return;
 		}
@@ -2665,6 +2683,7 @@ namespace comp
 		}
 	}
 
+	// The rain of the original game, for settings::original_rain.
 	void ignition_inject::collect_rain(const game::ign_mesh* mesh, const D3DMATRIX& world)
 	{
 		game::weather::for_each_streak(mesh, [&](const auto& upper, const auto& lower) {
@@ -3047,7 +3066,20 @@ namespace comp
 		if (!m_sprites.empty()) {
 			submit_sprites(dev, view);
 		}
-		submit_rain(dev, view);
+		if (settings::on(settings::original_rain)) {
+			submit_rain(dev, view);
+		}
+		else if (!m_menu_shown)
+		{
+			std::vector<rain::lamp> front;
+			for (const auto& q : m_lamp_quads) {
+				if (q.front) {
+					front.push_back({ q.centre, q.ahead });
+				}
+			}
+			const double zoom = m_scene.zoom != 0.0 ? fabs(m_scene.zoom) : 1.0;
+			rain::draw(dev, view, eye, static_cast<float>(m_scene.focal_x * zoom), m_rain_amount, front);
+		}
 		s_injecting = false;
 
 		for (DWORD i = 0; i < lights; ++i) {

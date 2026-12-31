@@ -47,7 +47,7 @@ namespace comp::settings
 		ground_lift, body_lean_limit,
 		correct_aspect, hud_corners, smooth_ui, hdr_layer, menu_scene,
 		steady_sound, music, music_volume,
-		weather, basic_sky, weather_screen, time_of_day, race_weather, headlights, night_brightness, weather_fade, storm_usa, storm_caribbean, storm_brazil, storm_iceland, storm_japan,
+		weather, basic_sky, weather_screen, time_of_day, race_weather, headlights, original_rain, night_brightness, weather_fade, storm_usa, storm_caribbean, storm_brazil, storm_iceland, storm_japan,
 		suppress_world_raster, suppress_game_raster, keep_game_ui, suppress_game_blit, dump_textures, log_animation,
 		remix, remix_dll, chain_before, chain_after, ffp, albedo_stage, skinning, diagnostics, auto_capture,
 		COUNT

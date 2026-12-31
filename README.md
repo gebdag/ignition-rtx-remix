@@ -34,6 +34,7 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 **Time of day and weather**
 - Two new screens before a race, in the style of the game's menu: time of day (day, sunset, night) and weather (default, clear, fog, storm). Both start on the game's default (`SelectScreen`)
 - Car headlights and tail lights at night, in fog and in storms (`Headlights`)
+- Realistic rain that is lit by the time of day and the headlights. The original raindrops are available as an option (`OriginalRain`)
 - The sky follows the game's own weather: thunderstorms in Canada, snow in Austria, wind in the USA. The Caribbean, Brazil and Japan get a passing thunderstorm (`Storm_<level>`)
 - Weather presets for every track and the menu, for the Numos sky of Remix Plus
 - Built-in sky with sun, moon, stars, clouds and fog for standard RTX Remix, or when Numos is switched off (`BuiltInSky`)

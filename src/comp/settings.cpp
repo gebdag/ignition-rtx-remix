@@ -51,6 +51,7 @@ namespace comp::settings
 				{ "Weather", "RaceWeather", SKY, "Race weather", "The selection screen resets this to Default, the track's own weather.", whole, at_once, 0, 0, 3, "%.0f",
 				  "Default\0Clear\0Fog\0Storm\0" },
 				{ "Weather", "Headlights", SKY, "Headlights", "Car headlights at night and when fog or storm is selected.", toggle, at_once, 1 },
+				{ "Weather", "OriginalRain", SKY, "Original raindrops", "Draws rain like the original game, as thick blue and white lines, instead of realistic rain.", toggle, at_once, 0 },
 				{ "Weather", "NightBrightness", SKY, "Night brightness", "Brightness of moon, stars and night sky. Each step doubles it.", number, at_once, 9, 0, 12, "%.1f stops" },
 				{ "Weather", "FadeSeconds", SKY, "Transition time", "How long weather changes take during a race.", number, at_once, 6, 0, 30, "%.0f seconds" },
 				{ "Weather", "Storm_usa", SKY, "Passing storm: USA", STORM, text, at_once, 0 },

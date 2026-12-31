@@ -297,7 +297,7 @@ namespace comp
 		// because the geometry is per-frame and the world transform is identity.
 		void submit_sprites(IDirect3DDevice9* dev, const D3DMATRIX& view);
 
-		// The lines of falling rain, gathered in world space and drawn as strips that face the camera.
+		// The lines of the original rain, gathered in world space and drawn as strips that face the camera.
 		void collect_rain(const game::ign_mesh* mesh, const D3DMATRIX& world);
 		void submit_rain(IDirect3DDevice9* dev, const D3DMATRIX& view);
 		static void build_view(const game::ign_scene& scene, D3DMATRIX& out);
@@ -406,6 +406,7 @@ namespace comp
 
 		struct rain_streak { float upper[3], lower[3]; };
 		std::vector<rain_streak> m_rain;
+		float m_rain_amount = 0.0f;             // how hard it rains, 0 to 1
 		std::vector<ffp_vertex> m_rain_vertices;
 		IDirect3DTexture9* m_rain_texture = nullptr;
 
