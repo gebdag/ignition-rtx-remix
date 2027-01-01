@@ -304,7 +304,7 @@ namespace comp::camera
 		const auto* p = reinterpret_cast<const double*>(c);
 		const auto v = follow({ { p[0], p[1], p[2] }, p[0xF8 / 8], is_set(0x5A8), is_set(0x358) || is_set(0x35C) || is_set(0x360) }, which, ticks / 36.0);
 
-		// The game adds its own shaking to the height (7) and the tilt (8).
+		// The game adds up three parts for the tilt: 6 while the car falls, 8 is always 42 degrees, 9 follows road and height.
 		const double pitch = v.pitch * PI / 1800.0, yaw = v.yaw * PI / 1800.0;
 		auto* cam = reinterpret_cast<double*>(cameras + player * CAMERA_SIZE);
 		const double eye_back = cam[12];    // it sees from this far behind the place it names, see build_view
@@ -312,7 +312,7 @@ namespace comp::camera
 		cam[0] = v.at[1] - eye_back * std::sin(pitch);
 		cam[17] = cam[20] = v.at[2] + eye_back * std::cos(pitch) * std::cos(yaw);
 		cam[6] = v.pitch;
-		cam[9] = 0.0;                       // it looks further ahead when fast
+		cam[8] = cam[9] = 0.0;
 		cam[13] = cam[14] = v.yaw;
 	}
 }
