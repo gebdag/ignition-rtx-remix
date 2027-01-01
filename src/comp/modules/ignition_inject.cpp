@@ -3,6 +3,7 @@
 #include "ignition_inject.hpp"
 #include "comp/game/frame_times.hpp"
 #include "../game/aerial.hpp"
+#include "../game/effects.hpp"
 #include "../game/headlights.hpp"
 #include "../game/remix_hash.hpp"
 #include "../game/props.hpp"
@@ -30,6 +31,11 @@ namespace comp
 	namespace
 	{
 		using namespace game;
+
+		// Parts of the strength they have in the game. What adds its colour shines by itself in Remix, and the picture is far more
+		// sensitive at night.
+		constexpr float CONE_LAMP_DAY = 0.4f, CONE_LAMP_NIGHT = 0.12f;
+		constexpr uint8_t BOLT_DAY = 65, BOLT_NIGHT = 28;
 
 		game::TransformAllObjects_t o_transform_all_objects = nullptr;
 		game::UploadTexture_t o_upload_texture = nullptr;
@@ -580,6 +586,7 @@ namespace comp
 
 		if (m_white_texture) { m_white_texture->Release(); m_white_texture = nullptr; }
 		if (m_glow_texture) { m_glow_texture->Release(); m_glow_texture = nullptr; }
+		if (m_beam_texture) { m_beam_texture->Release(); m_beam_texture = nullptr; }
 		if (m_vertex_decl) { m_vertex_decl->Release(); m_vertex_decl = nullptr; }
 	}
 
@@ -1452,6 +1459,10 @@ namespace comp
 		game::tex_resolve why{};
 		const int32_t tex_id = game::resolve_texture_id(0, obj->tex_page, why);
 
+		// The lamp of a cone shines by itself in Remix and would cover what is behind it.
+		const float share = !game::effects::is_cone_lamp(mesh) ? 1.0f
+			: comp::weather::chosen_time() == comp::weather::daytime::night ? CONE_LAMP_NIGHT : CONE_LAMP_DAY;
+
 		const auto* cur = static_cast<const uint8_t*>(game::mesh_faces(mesh));
 		for (int32_t i = 0; i < mesh->face_count; ++i)
 		{
@@ -1488,7 +1499,7 @@ namespace comp
 					sp.v1 = static_cast<float>(f->v1) / 65536.0f;
 					sp.tex_id = tex_id;
 					sp.material = game::sprite_material_for(op,
-						static_cast<uint8_t>(f->opacity & 0xFF));
+						static_cast<uint8_t>(static_cast<float>(f->opacity & 0xFF) * share + 0.5f));
 					m_sprites.push_back(sp);
 				}
 			}
@@ -1808,6 +1819,7 @@ namespace comp
 			m_scene_valid = true;
 			m_queue.clear();
 			m_sprites.clear();
+			m_beacon = {};
 			m_rain.clear();
 			m_rain_amount = 0.0f;
 			m_queued_objects.clear();
@@ -1917,8 +1929,9 @@ namespace comp
 				return;
 			}
 
-			const D3DMATRIX world = build_world(obj);
+			D3DMATRIX world = build_world(obj);
 			collect_sprites(obj, world);
+			turn_beacon(obj, world);
 			if (drops)
 			{
 				if (game::weather::of_level() == game::weather::kind::rain)
@@ -1944,6 +1957,7 @@ namespace comp
 				m_queue.push_back({ geo, world, obj->tex_page, !game::object_is_unrotated(obj) });
 				m_queue.back().steering = steering;
 				m_queue.back().car = game::headlights::car_of(obj);
+				m_queue.back().bolt = game::weather::is_bolt(mesh);
 				if (may_merge(obj)) {
 					m_queue.back().piece = obj;
 					geo->track = true;
@@ -1969,6 +1983,7 @@ namespace comp
 
 		m_queue.clear();
 		m_sprites.clear();
+		m_beacon = {};
 		m_rain.clear();
 		m_rain_amount = 0.0f;
 		m_queued_objects.clear();
@@ -2462,6 +2477,7 @@ namespace comp
 		m_menu_shown = false;
 		m_queue.clear();
 		m_sprites.clear();
+		m_beacon = {};
 		m_rain.clear();
 		m_rain_amount = 0.0f;
 
@@ -2899,6 +2915,142 @@ namespace comp
 		}
 	}
 
+	// The lamp of the lighthouse on the Caribbean track, an object of its own. At night it turns.
+	void ignition_inject::turn_beacon(const game::ign_object* obj, D3DMATRIX& world)
+	{
+		constexpr int32_t CARIBBEAN = 2, X = 30111, Y = -926, Z = 25116, NEAR_BY = 4;
+		constexpr uint64_t TURN_MS = 12000;
+		if (s_level != CARIBBEAN || m_menu_shown || comp::weather::chosen_time() != comp::weather::daytime::night
+			|| abs(obj->pos_x - X) > NEAR_BY || abs(obj->pos_y - Y) > NEAR_BY || abs(obj->pos_z - Z) > NEAR_BY) {
+			return;
+		}
+		const float angle = static_cast<float>(GetTickCount64() % TURN_MS) / TURN_MS * 6.2831853f, c = cosf(angle), s = sinf(angle);
+		for (int r = 0; r < 3; ++r)
+		{
+			const float x = world.m[r][0], z = world.m[r][2];
+			world.m[r][0] = x * c - z * s;
+			world.m[r][2] = x * s + z * c;
+		}
+		m_beacon = { true, { world._41, world._42, world._43 }, { world._11, world._12, world._13 } };
+	}
+
+	// Two beams, one to each side. Takes the number of lights so far and returns the new one.
+	DWORD ignition_inject::light_beacon(IDirect3DDevice9* dev, DWORD count)
+	{
+		constexpr float GLASS = 72.0f, DOWN = 0.16f;      // the light starts outside the glass of the lantern room
+		if (!m_beacon.lit) {
+			return count;
+		}
+		const auto& b = m_beacon;
+		for (const float side : { -1.0f, 1.0f })
+		{
+			D3DLIGHT9 light{};
+			light.Type = D3DLIGHT_SPOT;
+			light.Diffuse = { 1.0f, 0.86f, 0.6f, 1.0f };
+			light.Direction = { b.ahead.x * side, b.ahead.y * side - DOWN, b.ahead.z * side };
+			light.Position = { b.at.x + b.ahead.x * side * GLASS, b.at.y, b.at.z + b.ahead.z * side * GLASS };
+			light.Range = 20000.0f;
+			light.Falloff = 1.0f;
+			light.Attenuation0 = 1.0f;
+			light.Theta = 0.12f;
+			light.Phi = 0.50f;
+			if (SUCCEEDED(dev->SetLight(count, &light)) && SUCCEEDED(dev->LightEnable(count, TRUE))) {
+				++count;
+			}
+		}
+		return count;
+	}
+
+	// What the haze shows of the beams: strips that turn their wide side to the eye, and a glare when one points at it.
+	void ignition_inject::draw_beacon(IDirect3DDevice9* dev, const D3DVECTOR& eye)
+	{
+		if (!m_beacon.lit) {
+			return;
+		}
+		// Left half of the sheet: a beam from the lamp at the top to its end. Right half: a round glare.
+		if (!m_beam_texture)
+		{
+			constexpr int SIZE = 64;
+			D3DLOCKED_RECT rect{};
+			if (FAILED(dev->CreateTexture(SIZE * 2, SIZE, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &m_beam_texture, nullptr))
+				|| FAILED(m_beam_texture->LockRect(0, &rect, nullptr, 0))) {
+				return;
+			}
+			for (int y = 0; y < SIZE; ++y)
+			{
+				auto* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(rect.pBits) + y * rect.Pitch);
+				const float down = (static_cast<float>(y) + 0.5f) / SIZE;
+				for (int x = 0; x < SIZE; ++x)
+				{
+					const float off = (static_cast<float>(x) + 0.5f) / SIZE * 2.0f - 1.0f, across = 1.0f - off * off, along = 1.0f - down;
+					const float out = std::max(0.0f, 1.0f - sqrtf(off * off + (down * 2.0f - 1.0f) * (down * 2.0f - 1.0f)));
+					row[x] = static_cast<uint32_t>(across * across * along * sqrtf(along) * 255.0f) * 0x01010101u;
+					row[x + SIZE] = static_cast<uint32_t>(out * out * 255.0f) * 0x01010101u;
+				}
+			}
+			m_beam_texture->UnlockRect(0);
+		}
+
+		constexpr float GLASS = 66.0f, LENGTH = 3600.0f, NARROW = 20.0f, WIDE = 320.0f, DOWN = 0.05f;
+		constexpr int STEPS = 8;
+		const auto& b = m_beacon;
+		std::vector<ffp_vertex> beams;
+		D3DVECTOR to_eye{ eye.x - b.at.x, eye.y - b.at.y, eye.z - b.at.z };
+		const float away = std::max(1.0f, sqrtf(to_eye.x * to_eye.x + to_eye.y * to_eye.y + to_eye.z * to_eye.z));
+		float facing = 0.0f;
+		for (const float side : { -1.0f, 1.0f })
+		{
+			const D3DVECTOR d{ b.ahead.x * side, -DOWN, b.ahead.z * side };
+			facing = std::max(facing, (d.x * to_eye.x + d.y * to_eye.y + d.z * to_eye.z) / away);
+			// across the beam and across the line of sight
+			D3DVECTOR wide{ d.y * to_eye.z - d.z * to_eye.y, d.z * to_eye.x - d.x * to_eye.z, d.x * to_eye.y - d.y * to_eye.x };
+			const float length = sqrtf(wide.x * wide.x + wide.y * wide.y + wide.z * wide.z);
+			if (length < away * 0.02f) {
+				continue;
+			}
+			const auto at = [&](const int step, const float s) {
+				const float t = static_cast<float>(step) / STEPS, l = GLASS + LENGTH * t, w = (NARROW + (WIDE - NARROW) * t) * s / length;
+				return ffp_vertex{ b.at.x + d.x * l + wide.x * w, b.at.y + d.y * l + wide.y * w, b.at.z + d.z * l + wide.z * w,
+					to_eye.x / away, to_eye.y / away, to_eye.z / away, s * 0.24f + 0.25f, t };
+			};
+			for (int i = 0; i < STEPS; ++i) {
+				// two mirrored halves, which keeps the middle straight
+				for (const float edge : { -1.0f, 1.0f }) {
+					for (const auto& v : { at(i, 0), at(i, edge), at(i + 1, 0), at(i, edge), at(i + 1, edge), at(i + 1, 0) }) {
+						beams.push_back(v);
+					}
+				}
+			}
+		}
+
+		D3DMATRIX world{};
+		world._11 = world._22 = world._33 = world._44 = 1.0f;
+		dev->SetTransform(D3DTS_WORLD, &world);
+		dev->SetTexture(0, m_beam_texture);
+		if (!beams.empty())
+		{
+			apply_material(dev, { game::face_blend::additive, 60, false }, 0x00FFE0A8u);
+			dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(beams.size() / 3), beams.data(), sizeof(ffp_vertex));
+		}
+
+		const float glare = powf(facing, 60.0f);
+		const auto strength = static_cast<uint8_t>(glare * 70.0f);
+		if (strength)
+		{
+			const float size = 60.0f + 200.0f * glare;
+			const D3DVECTOR n{ to_eye.x / away, to_eye.y / away, to_eye.z / away };
+			const float flat = std::max(0.01f, sqrtf(n.x * n.x + n.z * n.z));
+			const D3DVECTOR right{ n.z / flat, 0.0f, -n.x / flat }, up{ -n.y * n.x / flat, flat, -n.y * n.z / flat };
+			const auto corner = [&](const float s, const float t) {
+				return ffp_vertex{ b.at.x + n.x * GLASS * 1.4f + (right.x * s + up.x * t) * size, b.at.y + n.y * GLASS * 1.4f + up.y * t * size,
+					b.at.z + n.z * GLASS * 1.4f + (right.z * s + up.z * t) * size, n.x, n.y, n.z, s * 0.24f + 0.75f, 0.5f - t * 0.49f };
+			};
+			const ffp_vertex quad[]{ corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, 1), corner(1, -1), corner(-1, -1) };
+			apply_material(dev, { game::face_blend::additive, strength, false }, 0x00FFE0A8u);
+			dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2, quad, sizeof(ffp_vertex));
+		}
+	}
+
 	// Which triangles to drop so that those remain whose corners go clockwise about their normal in the game's left-handed
 	// world, seen from outside. A view or projection that mirrors turns that round on screen.
 	D3DCULL ignition_inject::culling_for(const D3DMATRIX& view, const D3DMATRIX& projection)
@@ -3028,7 +3180,8 @@ namespace comp
 		uint32_t draws = 0, vertices = 0;
 		const uint32_t game_draws_before_us = s_game_draws_this_frame;
 
-		const DWORD lights = set_headlights(dev);
+		const DWORD lights = light_beacon(dev, set_headlights(dev));
+		const bool night = comp::weather::chosen_time() == comp::weather::daytime::night;
 
 		s_injecting = true;
 		// from the view: its last row takes the place of the camera to the origin
@@ -3067,7 +3220,11 @@ namespace comp
 					dev->SetTexture(0, m_white_texture);
 				}
 
-				apply_material(dev, part.material, inst.colour < 0 ? part.colour : static_cast<uint32_t>(inst.colour));
+				auto material = part.material;
+				if (inst.bolt) {
+					material.opacity = night ? BOLT_NIGHT : BOLT_DAY;
+				}
+				apply_material(dev, material, inst.colour < 0 ? part.colour : static_cast<uint32_t>(inst.colour));
 
 				const HRESULT hr = dev->DrawPrimitive(D3DPT_TRIANGLELIST,
 					part.first_triangle * 3, part.triangle_count);
@@ -3089,6 +3246,7 @@ namespace comp
 		if (lights) {
 			draw_lamps(dev);
 		}
+		draw_beacon(dev, eye);
 		if (!m_sprites.empty()) {
 			submit_sprites(dev, view);
 		}

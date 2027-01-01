@@ -232,6 +232,9 @@ namespace comp
 			// Whose body this is, or -1.
 			int32_t car = -1;
 
+			// The game's bolt of lightning.
+			bool bolt = false;
+
 			// How far a front wheel is turned; `world` does not have it yet.
 			game::wheels::steering steering;
 
@@ -456,6 +459,13 @@ namespace comp
 		std::vector<lamp_quad> m_lamp_quads;
 		DWORD set_headlights(IDirect3DDevice9* dev);
 		void draw_lamps(IDirect3DDevice9* dev);
+
+		struct beacon { bool lit = false; D3DVECTOR at{}, ahead{}; };
+		beacon m_beacon;                        // the lamp of the lighthouse, at night
+		IDirect3DTexture9* m_beam_texture = nullptr;
+		void turn_beacon(const game::ign_object* obj, D3DMATRIX& world);
+		DWORD light_beacon(IDirect3DDevice9* dev, DWORD count);
+		void draw_beacon(IDirect3DDevice9* dev, const D3DVECTOR& eye);
 		IDirect3DVertexDeclaration9* m_vertex_decl = nullptr;
 
 		// A page as the game uploaded it, together with the palette that was live at that

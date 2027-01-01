@@ -228,6 +228,21 @@ namespace comp::weather
 			return error == 0;
 		}
 
+		// A flash is as strong as a real one in Remix. The game's strike a few dozen metres away, where that drowns the picture, so
+		// these are set to the same light at the camera whatever the distance.
+		void set_flash(const daytime time, const float x, const float y, const float z)
+		{
+			constexpr float UNITS_PER_METER = 21.76f;      // rtx.sceneScale 0.2176
+			const auto* camera = game::get_scene();
+			if (!camera) {
+				return;
+			}
+			const float dx = x - static_cast<float>(camera->cam_x), dy = y - static_cast<float>(camera->cam_y), dz = z - static_cast<float>(camera->cam_z);
+			const float metres = std::max(20.0f, sqrtf(dx * dx + dy * dy + dz * dz) / UNITS_PER_METER);
+			const float lux = time == daytime::night ? 30.0f : 400.0f;
+			set("rtx.atmosphere.lightningLuminousIntensity", std::format("{:.0f}", lux * metres * metres));
+		}
+
 		// Remix goes from one weather to another as far as it is told to. Left alone it would take the seconds of the preset, also
 		// at the start of a race.
 		class transition
@@ -420,14 +435,22 @@ namespace comp::weather
 
 		// Where the game has lightning of its own the sky flashes with it, elsewhere as often as the preset says.
 		static int from_game = -1;
-		if (const int bolts = has_bolts(now); bolts != from_game) {
+		static daytime flashes_at = daytime::day;
+		if (const int bolts = has_bolts(now); bolts != from_game || now.time != flashes_at)
+		{
 			set_game_value("__sky.lightningFromGame", bolts ? "1" : "0");
+			if (!bolts) {
+				// Remix's own strikes land more than a kilometre away. Its standard is 2e8.
+				set("rtx.atmosphere.lightningLuminousIntensity", now.time == daytime::night ? "2.5e7" : "1e8");
+			}
 			from_game = bolts;
+			flashes_at = now.time;
 		}
 		if (!menu)
 		{
 			static uint32_t strikes = 0;
 			game::weather::for_each_new_bolt([&](const float x, const float y, const float z) {
+				set_flash(now.time, x, y, z);
 				set_game_value("__sky.lightningStrike", std::format("{} {:.0f} {:.0f} {:.0f}", ++strikes, x, y, z).c_str());
 			});
 		}
