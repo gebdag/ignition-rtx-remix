@@ -57,7 +57,7 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 2. Rename the RTX Remix `d3d9.dll` to `d3d9_remix.dll`.
 3. Extract the 3dfx patch to the game folder: [ign_3dfx2.zip](http://web.archive.org/web/19981203075024/http://www.uds.se:80/ignition/ign_3dfx2.zip)
 4. Install nGlide: download it from the [official site](https://www.zeus-software.com/downloads/nglide), run the nGlide setup and click Install.
-5. Extract the mod archive from the **Releases** page to the Ignition folder.
+5. Extract the archives from the **Releases** page to the Ignition folder. The first one is the mod itself. The remastered cars and the remastered environment are separate and optional, and each works without the other.
 6. Go to the `BALTAZAR\DATA` folder.
 7. Make backup copies of `DEFAULT2.PSQ` and `TEST2.PFM` and rename the files `DEFAULT.PSQ` and `TEST.PFM` respectively.
 8. Set graphics options via the nGlide Configurator (Start menu > nGlide > nGlide Configurator).
