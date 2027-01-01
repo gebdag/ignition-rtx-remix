@@ -16,10 +16,15 @@
 // has nothing it could replace by its hash. A mod brings props.bin, which says for a piece which of its triangles belong to such
 // a thing. Those are left out, and a stand-in is drawn in each place: a tiny tetrahedron, one shape for every kind of thing, which
 // the mod replaces. Pieces are told by their shape, not by level, so the track behind the menu gets the same.
+//
+// The track has openings where the originals stood. Where a replacement does not cover one, strips close it: more of the
+// triangle beside it, in the same texture.
 namespace comp::game::props
 {
 	struct place { uint32_t asset; D3DMATRIX at; };          // from the piece's first corner, y up
-	struct piece { std::vector<uint16_t> faces; std::vector<place> places; };
+	struct corner { float at[3]; float like[3]; };           // where it is, and which spot of the triangle's plane lends its texture
+	struct strip { uint32_t beside; corner corners[3]; };    // from the piece's first corner as well
+	struct piece { std::vector<uint16_t> faces; std::vector<place> places; std::vector<strip> strips; };
 
 	// Names a piece by its corners and which of them each triangle joins. Not by its textures, since the game animates those, and
 	// not by where its origin lies: loading a race moves that of the road and the land to the middle of their corners (0x0041AC10).
@@ -104,6 +109,24 @@ namespace comp::game::props
 					p.places.push_back(at);
 				}
 				all[name] = std::move(p);
+			}
+			// Older lists end here.
+			static_assert(sizeof(strip) == 76);
+			if (uint32_t pieces = 0; read(magic, 4) && memcmp(magic, "FILL", 4) == 0 && read(&pieces, 4) && pieces <= 65536)
+			{
+				for (uint32_t i = 0; i < pieces; ++i)
+				{
+					uint64_t name = 0;
+					uint32_t size = 0;
+					if (!read(&name, 8) || !read(&size, 4) || size > 65536) {
+						return false;
+					}
+					auto& to = all[name].strips;
+					to.resize(size);
+					if (size && !read(to.data(), size * sizeof(strip))) {
+						return false;
+					}
+				}
 			}
 			m_pieces = std::move(all);
 			m_assets = count[0];

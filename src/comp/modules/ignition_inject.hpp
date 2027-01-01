@@ -321,7 +321,8 @@ namespace comp
 		static bool extract_geometry(const game::ign_mesh* mesh, std::vector<ffp_vertex>& out,
 		                            std::vector<mesh_part>& parts,
 		                            const game::normals::field::entry* shared,
-		                            const std::vector<uint16_t>* leave_out);
+		                            const std::vector<uint16_t>* leave_out,
+		                            const std::vector<game::props::strip>* strips);
 		void smooth_level();
 		void take_object(IDirect3DDevice9* dev, const game::ign_object* obj);
 		void begin_level();

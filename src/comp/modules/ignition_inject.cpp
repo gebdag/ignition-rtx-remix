@@ -643,7 +643,8 @@ namespace comp
 	bool ignition_inject::extract_geometry(const game::ign_mesh* mesh, std::vector<ffp_vertex>& out,
 	                                       std::vector<mesh_part>& parts,
 	                                       const game::normals::field::entry* shared,
-	                                       const std::vector<uint16_t>* leave_out)
+	                                       const std::vector<uint16_t>* leave_out,
+	                                       const std::vector<game::props::strip>* strips)
 	{
 		const auto verts = game::mesh_vertices(mesh);
 		const auto face_base = static_cast<const uint8_t*>(game::mesh_faces(mesh));
@@ -883,6 +884,30 @@ namespace comp
 			}
 		}
 
+		// Openings that a replacement leaves in the track, seen from either side.
+		for (size_t i = 0, own = static_cast<size_t>(mesh->face_count); strips && tris.size() >= own && i < strips->size(); ++i)
+		{
+			const auto& s = (*strips)[i];
+			if (s.beside >= own) {
+				continue;
+			}
+			const float from[3] = { static_cast<float>(verts[0].x), static_cast<float>(-verts[0].y), static_cast<float>(verts[0].z) };
+			pending_tri t = tris[s.beside];
+			const auto (&b)[3] = tris[s.beside].v;
+			for (int k = 0; k < 3; ++k)
+			{
+				const auto& c = s.corners[k];
+				t.v[k] = continue_triangle(b, from[0] + c.like[0], from[1] + c.like[1], from[2] + c.like[2]);
+				t.v[k].x = from[0] + c.at[0];
+				t.v[k].y = from[1] + c.at[1];
+				t.v[k].z = from[2] + c.at[2];
+			}
+			t.left_out = false;
+			tris.push_back(t);
+			std::swap(t.v[1], t.v[2]);
+			tris.push_back(t);
+		}
+
 		// Opaque runs first, so a mesh that mixes solid and translucent faces still composites in
 		// the right order when the geometry is rasterized rather than path traced.
 		const auto part_key = [](const pending_tri& t) {
@@ -935,7 +960,8 @@ namespace comp
 		else if (mover) {
 			plate = game::plate_under(mesh);
 		}
-		if (!extract_geometry(mesh, vertices, parts, shared, geo.props ? &geo.props->faces : plate.empty() ? nullptr : &plate))
+		if (!extract_geometry(mesh, vertices, parts, shared, geo.props ? &geo.props->faces : plate.empty() ? nullptr : &plate,
+			geo.props ? &geo.props->strips : nullptr))
 		{
 			if (!geo.props) {
 				return false;
