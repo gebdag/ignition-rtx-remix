@@ -43,6 +43,7 @@ namespace comp::lights
 		int(__stdcall* update)(handle, const light_info*) = nullptr;
 		int(__stdcall* destroy)(handle) = nullptr;
 		int(__stdcall* draw)(handle) = nullptr;
+		int(__stdcall* apply)() = nullptr;
 
 		struct light { handle made = nullptr; bool wanted = false; };
 		std::unordered_map<uint32_t, light> all;
@@ -77,12 +78,13 @@ namespace comp::lights
 		}
 	}
 
-	void connect(void* create_, void* update_, void* destroy_, void* draw_)
+	void connect(void* create_, void* update_, void* destroy_, void* draw_, void* apply_)
 	{
 		create = reinterpret_cast<decltype(create)>(create_);
 		update = reinterpret_cast<decltype(update)>(update_);
 		destroy = reinterpret_cast<decltype(destroy)>(destroy_);
 		draw = reinterpret_cast<decltype(draw)>(draw_);
+		apply = reinterpret_cast<decltype(apply)>(apply_);
 	}
 
 	void add(const uint32_t id, const D3DVECTOR& at, const float radius, const float reach, const D3DVECTOR& colour, const cone* shape)
@@ -126,6 +128,7 @@ namespace comp::lights
 
 	void finish()
 	{
+		const bool any = !all.empty();
 		for (auto it = all.begin(); it != all.end();)
 		{
 			if (std::exchange(it->second.wanted, false)) {
@@ -136,6 +139,11 @@ namespace comp::lights
 				destroy(it->second.made);
 			}
 			it = all.erase(it);
+		}
+		// Remix collects changes and only takes them over once the frame is drawn. A light would then be a frame behind what it
+		// belongs to: headlights end up inside the moving car. This takes them over at once.
+		if (any && apply) {
+			apply();
 		}
 	}
 }

@@ -23,7 +23,7 @@ namespace comp::weather
 
 		constexpr uint64_t API_VERSION = 1000ull << 16;
 		constexpr size_t TABLE_ROOM = 256, SET_CONFIG = 12, SET_GAME_VALUE = 36,
-			CREATE_LIGHT = 8, DESTROY_LIGHT = 10, DRAW_LIGHT = 11, UPDATE_LIGHT = 34;
+			CREATE_LIGHT = 8, DESTROY_LIGHT = 10, DRAW_LIGHT = 11, APPLY_LIGHTS = 33, UPDATE_LIGHT = 34;
 		constexpr size_t FILLED[] = { 1, 2, 3, 5, 7, 8, 10, 11, SET_CONFIG, SET_GAME_VALUE }, EMPTY[] = { 4, 6, 9 };
 		constexpr size_t STANDARD_CREATE_LIGHT = 7, STANDARD_DESTROY_LIGHT = 8, STANDARD_DRAW_LIGHT = 9, STANDARD_SET_CONFIG = 10, STANDARD_FILLED[] = { 1, 2, 3, 4, 6, 7, 8, 9, STANDARD_SET_CONFIG }, STANDARD_EMPTY[] = { 5, 36, 40 };
 
@@ -72,7 +72,7 @@ namespace comp::weather
 			if (std::ranges::all_of(STANDARD_FILLED, filled) && std::ranges::none_of(STANDARD_EMPTY, filled))
 			{
 				set_config = reinterpret_cast<set_fn>(table[STANDARD_SET_CONFIG]);
-				lights::connect(table[STANDARD_CREATE_LIGHT], nullptr, table[STANDARD_DESTROY_LIGHT], table[STANDARD_DRAW_LIGHT]);
+				lights::connect(table[STANDARD_CREATE_LIGHT], nullptr, table[STANDARD_DESTROY_LIGHT], table[STANDARD_DRAW_LIGHT], nullptr);
 				basic_sky::runtime_is(basic_sky::runtime::standard);
 				say("connected to the Remix API of standard RTX Remix", shared::common::LOG_TYPE::LOG_TYPE_GREEN);
 				return false;
@@ -86,7 +86,7 @@ namespace comp::weather
 			basic_sky::runtime_is(basic_sky::runtime::plus);
 			set_config = reinterpret_cast<set_fn>(table[SET_CONFIG]);
 			set_game_value = reinterpret_cast<set_fn>(table[SET_GAME_VALUE]);
-			lights::connect(table[CREATE_LIGHT], table[UPDATE_LIGHT], table[DESTROY_LIGHT], table[DRAW_LIGHT]);
+			lights::connect(table[CREATE_LIGHT], table[UPDATE_LIGHT], table[DESTROY_LIGHT], table[DRAW_LIGHT], table[APPLY_LIGHTS]);
 			say("connected to the Remix API", shared::common::LOG_TYPE::LOG_TYPE_GREEN);
 			return true;
 		}

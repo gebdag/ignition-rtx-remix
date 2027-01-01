@@ -13,8 +13,8 @@ namespace comp::lights
 		float outer = 0.0f, inner = 0.0f;        // full angles in radians; between them it fades
 	};
 
-	// Functions from Remix's table. `update` may be missing.
-	void connect(void* create, void* update, void* destroy, void* draw);
+	// Functions from Remix's table. `update` and `apply` are missing in standard Remix.
+	void connect(void* create, void* update, void* destroy, void* draw, void* apply);
 
 	// A ball of light. At the distance `reach` hardly anything is left of it.
 	void add(uint32_t id, const D3DVECTOR& at, float radius, float reach, const D3DVECTOR& colour, const cone* shape = nullptr);
@@ -22,6 +22,6 @@ namespace comp::lights
 	// A light from far away, going in this direction.
 	void add_distant(uint32_t id, const D3DVECTOR& direction, const D3DVECTOR& radiance);
 
-	// Once per frame, after the last one: takes away those that were not added again.
+	// Once per frame, after the last one and before the frame is presented: takes away those that were not added again.
 	void finish();
 }

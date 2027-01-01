@@ -2989,14 +2989,14 @@ namespace comp
 	// Two beams, one to each side.
 	void ignition_inject::light_beacon()
 	{
-		constexpr float RADIUS = 0.87f, REACH = 20000.0f, GLASS = 72.0f, DOWN = 0.16f;      // it starts outside the glass of the lantern room
+		constexpr float RADIUS = 20.0f, REACH = 7000.0f, GLASS = 95.0f, DOWN = 0.20f;      // it starts outside the glass of the lantern room
 		if (!m_beacon.lit) {
 			return;
 		}
 		const auto& b = m_beacon;
 		for (const float side : { -1.0f, 1.0f })
 		{
-			const lights::cone shape{ { b.ahead.x * side, -DOWN, b.ahead.z * side }, 0.50f, 0.12f };
+			const lights::cone shape{ { b.ahead.x * side, -DOWN, b.ahead.z * side }, 1.30f, 0.05f };
 			lights::add(lights::beacon + (side > 0.0f ? 1 : 0), { b.at.x + b.ahead.x * side * GLASS, b.at.y, b.at.z + b.ahead.z * side * GLASS },
 				RADIUS, REACH, { 1.0f, 0.86f, 0.6f }, &shape);
 		}
@@ -3025,20 +3025,23 @@ namespace comp
 				{
 					const float off = (static_cast<float>(x) + 0.5f) / SIZE * 2.0f - 1.0f, across = 1.0f - off * off, along = 1.0f - down;
 					const float out = std::max(0.0f, 1.0f - sqrtf(off * off + (down * 2.0f - 1.0f) * (down * 2.0f - 1.0f)));
-					row[x] = static_cast<uint32_t>(across * across * along * sqrtf(along) * 255.0f) * 0x01010101u;
+					row[x] = static_cast<uint32_t>(across * across * along * along * 255.0f) * 0x01010101u;
 					row[x + SIZE] = static_cast<uint32_t>(out * out * 255.0f) * 0x01010101u;
 				}
 			}
 			m_beam_texture->UnlockRect(0);
 		}
 
-		constexpr float GLASS = 66.0f, LENGTH = 3600.0f, NARROW = 20.0f, WIDE = 320.0f, DOWN = 0.05f;
-		constexpr int STEPS = 8;
+		constexpr float GLASS = 66.0f, LENGTH = 3000.0f, NARROW = 50.0f, WIDE = 900.0f, DOWN = 0.05f;
+		constexpr int STEPS = 40;      // closer together near the lamp, where a coarse strip would bulge
 		const auto& b = m_beacon;
-		std::vector<ffp_vertex> beams;
 		D3DVECTOR to_eye{ eye.x - b.at.x, eye.y - b.at.y, eye.z - b.at.z };
 		const float away = std::max(1.0f, sqrtf(to_eye.x * to_eye.x + to_eye.y * to_eye.y + to_eye.z * to_eye.z));
 		float facing = 0.0f;
+		D3DMATRIX world{};
+		world._11 = world._22 = world._33 = world._44 = 1.0f;
+		dev->SetTransform(D3DTS_WORLD, &world);
+		dev->SetTexture(0, m_beam_texture);
 		for (const float side : { -1.0f, 1.0f })
 		{
 			const D3DVECTOR d{ b.ahead.x * side, -DOWN, b.ahead.z * side };
@@ -3046,11 +3049,15 @@ namespace comp
 			// across the beam and across the line of sight
 			D3DVECTOR wide{ d.y * to_eye.z - d.z * to_eye.y, d.z * to_eye.x - d.x * to_eye.z, d.x * to_eye.y - d.y * to_eye.x };
 			const float length = sqrtf(wide.x * wide.x + wide.y * wide.y + wide.z * wide.z);
-			if (length < away * 0.02f) {
+			// A strip that points at the eye would lie across the whole picture and jump from one side to the other, so it fades out.
+			const float turned = std::clamp((length / away - 0.08f) / 0.42f, 0.0f, 1.0f);
+			const auto opacity = static_cast<uint8_t>(turned * turned * (3.0f - 2.0f * turned) * 42.0f);
+			if (!opacity) {
 				continue;
 			}
+			std::vector<ffp_vertex> beams;
 			const auto at = [&](const int step, const float s) {
-				const float t = static_cast<float>(step) / STEPS, l = GLASS + LENGTH * t, w = (NARROW + (WIDE - NARROW) * t) * s / length;
+				const float part = static_cast<float>(step) / STEPS, t = part * part, l = GLASS + LENGTH * t, w = (NARROW + (WIDE - NARROW) * t) * s / length;
 				return ffp_vertex{ b.at.x + d.x * l + wide.x * w, b.at.y + d.y * l + wide.y * w, b.at.z + d.z * l + wide.z * w,
 					to_eye.x / away, to_eye.y / away, to_eye.z / away, s * 0.24f + 0.25f, t };
 			};
@@ -3062,20 +3069,12 @@ namespace comp
 					}
 				}
 			}
-		}
-
-		D3DMATRIX world{};
-		world._11 = world._22 = world._33 = world._44 = 1.0f;
-		dev->SetTransform(D3DTS_WORLD, &world);
-		dev->SetTexture(0, m_beam_texture);
-		if (!beams.empty())
-		{
-			apply_material(dev, { game::face_blend::additive, 60, false }, 0x00FFE0A8u);
+			apply_material(dev, { game::face_blend::additive, opacity, false }, 0x00FFE0A8u);
 			dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(beams.size() / 3), beams.data(), sizeof(ffp_vertex));
 		}
 
-		const float glare = powf(facing, 60.0f);
-		const auto strength = static_cast<uint8_t>(glare * 70.0f);
+		const float glare = powf(facing, 24.0f);
+		const auto strength = static_cast<uint8_t>(glare * 34.0f);
 		if (strength)
 		{
 			const float size = 60.0f + 200.0f * glare;
