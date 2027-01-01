@@ -257,7 +257,11 @@ namespace comp
 
 			// World extents, when they are known; the scales are then unused.
 			float half_w = 0.0f, half_h = 0.0f;
+
+			int32_t cone_lamp = -1;          // the number of its effect, if it is the lamp of a traffic cone
+			float glow = 0.0f;               // the size of that lamp, as a part of the sprite
 		};
+		static constexpr int32_t CONE_LAMP_TEXTURE = -1000;
 
 		// Keeps a car's body from leaning into its wheels.
 		//
@@ -457,15 +461,19 @@ namespace comp
 		// The lamps of the cars at night, in world space.
 		struct lamp_quad { D3DVECTOR centre, ahead, up, side; float half_width, half_height; bool front; };
 		std::vector<lamp_quad> m_lamp_quads;
-		DWORD set_headlights(IDirect3DDevice9* dev);
+		void light_cars();
 		void draw_lamps(IDirect3DDevice9* dev);
 
 		struct beacon { bool lit = false; D3DVECTOR at{}, ahead{}; };
 		beacon m_beacon;                        // the lamp of the lighthouse, at night
 		IDirect3DTexture9* m_beam_texture = nullptr;
-		void turn_beacon(const game::ign_object* obj, D3DMATRIX& world);
-		DWORD light_beacon(IDirect3DDevice9* dev, DWORD count);
+		void find_beacon(const game::ign_object* obj, const D3DMATRIX& world);
+		void light_beacon();
 		void draw_beacon(IDirect3DDevice9* dev, const D3DVECTOR& eye);
+
+		IDirect3DTexture9* m_cone_lamp_texture = nullptr;
+		IDirect3DTexture9* cone_lamp_texture(IDirect3DDevice9* dev);
+		void light_cone_lamps();
 		IDirect3DVertexDeclaration9* m_vertex_decl = nullptr;
 
 		// A page as the game uploaded it, together with the palette that was live at that

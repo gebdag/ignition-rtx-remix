@@ -10,6 +10,7 @@
 #include "../game/weather.hpp"
 #include "../game/wheels.hpp"
 #include "basic_sky.hpp"
+#include "lights.hpp"
 #include "weather.hpp"
 #include "weather_select.hpp"
 #include "water.hpp"
@@ -34,7 +35,7 @@ namespace comp
 
 		// Parts of the strength they have in the game. What adds its colour shines by itself in Remix, and the picture is far more
 		// sensitive at night.
-		constexpr float CONE_LAMP_DAY = 0.4f, CONE_LAMP_NIGHT = 0.12f;
+		constexpr uint8_t CONE_LAMP_DAY = 130, CONE_LAMP_NIGHT = 66;
 		constexpr uint8_t BOLT_DAY = 65, BOLT_NIGHT = 28;
 
 		game::TransformAllObjects_t o_transform_all_objects = nullptr;
@@ -586,6 +587,7 @@ namespace comp
 
 		if (m_white_texture) { m_white_texture->Release(); m_white_texture = nullptr; }
 		if (m_glow_texture) { m_glow_texture->Release(); m_glow_texture = nullptr; }
+		if (m_cone_lamp_texture) { m_cone_lamp_texture->Release(); m_cone_lamp_texture = nullptr; }
 		if (m_beam_texture) { m_beam_texture->Release(); m_beam_texture = nullptr; }
 		if (m_vertex_decl) { m_vertex_decl->Release(); m_vertex_decl = nullptr; }
 	}
@@ -1459,9 +1461,7 @@ namespace comp
 		game::tex_resolve why{};
 		const int32_t tex_id = game::resolve_texture_id(0, obj->tex_page, why);
 
-		// The lamp of a cone shines by itself in Remix and would cover what is behind it.
-		const float share = !game::effects::is_cone_lamp(mesh) ? 1.0f
-			: comp::weather::chosen_time() == comp::weather::daytime::night ? CONE_LAMP_NIGHT : CONE_LAMP_DAY;
+		const int32_t cone_lamp = game::effects::cone_lamp(mesh);
 
 		const auto* cur = static_cast<const uint8_t*>(game::mesh_faces(mesh));
 		for (int32_t i = 0; i < mesh->face_count; ++i)
@@ -1498,8 +1498,18 @@ namespace comp
 					sp.u1 = static_cast<float>(f->u1) / 65536.0f;
 					sp.v1 = static_cast<float>(f->v1) / 65536.0f;
 					sp.tex_id = tex_id;
-					sp.material = game::sprite_material_for(op,
-						static_cast<uint8_t>(static_cast<float>(f->opacity & 0xFF) * share + 0.5f));
+					sp.material = game::sprite_material_for(op, static_cast<uint8_t>(f->opacity & 0xFF));
+					if (cone_lamp >= 0)
+					{
+						// The three pictures of the blinking lamp are discs of three sizes on one sheet: medium and large side by
+						// side, small below.
+						constexpr float SMALL = 0.45f, MEDIUM = 0.77f, LARGE = 0.97f;
+						sp.cone_lamp = cone_lamp;
+						sp.glow = std::min(sp.v0, sp.v1) > 0.2f ? SMALL : std::min(sp.u0, sp.u1) > 0.2f ? LARGE : MEDIUM;
+						sp.tex_id = CONE_LAMP_TEXTURE;
+						sp.material = { game::face_blend::additive,
+							comp::weather::chosen_time() == comp::weather::daytime::night ? CONE_LAMP_NIGHT : CONE_LAMP_DAY, false };
+					}
 					m_sprites.push_back(sp);
 				}
 			}
@@ -1931,7 +1941,7 @@ namespace comp
 
 			D3DMATRIX world = build_world(obj);
 			collect_sprites(obj, world);
-			turn_beacon(obj, world);
+			find_beacon(obj, world);
 			if (drops)
 			{
 				if (game::weather::of_level() == game::weather::kind::rain)
@@ -2392,6 +2402,12 @@ namespace comp
 		++m_presents;
 		weather_select::update();
 
+		// Without a scene its lights have to go as well.
+		static uint64_t submits = 0;
+		if (std::exchange(submits, static_cast<uint64_t>(m_submits)) == m_submits) {
+			lights::finish();
+		}
+
 		// The game's logic runs at a fixed 36 Hz (0x004116A0 divides elapsed milliseconds by
 		// 27.7778), but rendering is called once per main-loop iteration and nothing gates it.
 		// Measuring presents against captures tells us whether the observed 36 fps is the game
@@ -2599,14 +2615,22 @@ namespace comp
 
 			const float half_u = fabsf(sp.u1 - sp.u0) * 0.5f;
 			const float half_v = fabsf(sp.v1 - sp.v0) * 0.5f;
-			const float hw = sp.half_w > 0.0f ? sp.half_w : half_u * static_cast<float>(sp.scale_x) / (256.0f * focal_x);
-			const float hh = sp.half_h > 0.0f ? sp.half_h : half_v * static_cast<float>(sp.scale_y) / (256.0f * focal_y);
+			float hw = sp.half_w > 0.0f ? sp.half_w : half_u * static_cast<float>(sp.scale_x) / (256.0f * focal_x);
+			float hh = sp.half_h > 0.0f ? sp.half_h : half_v * static_cast<float>(sp.scale_y) / (256.0f * focal_y);
+
+			const bool lamp = sp.cone_lamp >= 0;
+			if (lamp)
+			{
+				constexpr float HALO = 1.5f;         // the glow goes on beyond the disc
+				hw *= sp.glow * HALO;
+				hh *= sp.glow * HALO;
+			}
 
 			ffp_vertex corner[4]{};
 			const float sx[4] = { -hw,  hw,  hw, -hw };
 			const float sy[4] = {  hh,  hh, -hh, -hh };
-			const float cu[4] = { sp.u0, sp.u1, sp.u1, sp.u0 };
-			const float cv[4] = { sp.v0, sp.v0, sp.v1, sp.v1 };
+			const float cu[4] = { lamp ? 0.0f : sp.u0, lamp ? 1.0f : sp.u1, lamp ? 1.0f : sp.u1, lamp ? 0.0f : sp.u0 };
+			const float cv[4] = { lamp ? 0.0f : sp.v0, lamp ? 0.0f : sp.v0, lamp ? 1.0f : sp.v1, lamp ? 1.0f : sp.v1 };
 
 			for (int k = 0; k < 4; ++k)
 			{
@@ -2673,7 +2697,7 @@ namespace comp
 		{
 			// Sprites keep the whole page: their UV rect is per record rather than per tile, and
 			// their corners are rebuilt every frame anyway, so Remix always re-uploads them.
-			dev->SetTexture(0, texture_for(dev, run.tex_id, NO_TILE));
+			dev->SetTexture(0, run.tex_id == CONE_LAMP_TEXTURE ? cone_lamp_texture(dev) : texture_for(dev, run.tex_id, NO_TILE));
 			apply_material(dev, run.material, 0x00FFFFFFu);
 			dev->DrawPrimitive(D3DPT_TRIANGLELIST, run.first_vertex, run.vertex_count / 3);
 		}
@@ -2811,16 +2835,15 @@ namespace comp
 		dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(m_rain_vertices.size() / 3), m_rain_vertices.data(), sizeof(ffp_vertex));
 	}
 
-	// Two spot lights in front of every car. Remix turns the lights of Direct3D 9 into its own. Returns how many there are.
-	DWORD ignition_inject::set_headlights(IDirect3DDevice9* dev)
+	// Two spot lights in front of every car.
+	void ignition_inject::light_cars()
 	{
-		constexpr float RANGE = 1500.0f, OUTER = 1.25f, INNER = 0.35f, DOWN = 0.06f;
+		constexpr float RADIUS = 0.87f, REACH = 1300.0f, OUTER = 1.25f, INNER = 0.35f, DOWN = 0.06f;
 		m_lamp_quads.clear();
 		if (m_menu_shown || !comp::weather::dark() || !settings::on(settings::headlights)) {
-			return 0;
+			return;
 		}
 
-		DWORD count = 0;
 		for (const auto& inst : m_queue)
 		{
 			const auto* car = game::headlights::type_of(inst.car);
@@ -2841,24 +2864,59 @@ namespace comp
 					if (!front) {
 						continue;
 					}
-
-					D3DLIGHT9 light{};
-					light.Type = D3DLIGHT_SPOT;
-					light.Diffuse = { 1.0f, 0.93f, 0.78f, 1.0f };
-					light.Position = { centre.x + w._11 * 1.5f, centre.y + w._12 * 1.5f, centre.z + w._13 * 1.5f };
-					light.Direction = { w._11 - w._21 * DOWN, w._12 - w._22 * DOWN, w._13 - w._23 * DOWN };
-					light.Range = RANGE;
-					light.Falloff = 1.0f;
-					light.Attenuation0 = 1.0f;
-					light.Theta = INNER;
-					light.Phi = OUTER;
-					if (SUCCEEDED(dev->SetLight(count, &light)) && SUCCEEDED(dev->LightEnable(count, TRUE))) {
-						++count;
-					}
+					const lights::cone shape{ { w._11 - w._21 * DOWN, w._12 - w._22 * DOWN, w._13 - w._23 * DOWN }, OUTER, INNER };
+					lights::add(lights::headlights + static_cast<uint32_t>(inst.car) * 2 + (side > 0.0f ? 1 : 0),
+						{ centre.x + w._11 * 1.5f, centre.y + w._12 * 1.5f, centre.z + w._13 * 1.5f }, RADIUS, REACH, { 1.0f, 0.93f, 0.78f }, &shape);
 				}
 			}
 		}
-		return count;
+	}
+
+	// A little light around the blinking lamps of the traffic cones.
+	void ignition_inject::light_cone_lamps()
+	{
+		constexpr float RADIUS = 4.0f, REACH = 420.0f, ABOVE = 10.0f;
+		if (m_menu_shown || !comp::weather::dark()) {
+			return;
+		}
+		for (const auto& sp : m_sprites)
+		{
+			if (sp.cone_lamp >= 0) {
+				lights::add(lights::cone_lamps + static_cast<uint32_t>(sp.cone_lamp), { sp.x, sp.y + ABOVE, sp.z }, RADIUS, REACH * sp.glow,
+					{ 1.0f, 0.68f, 0.16f });
+			}
+		}
+	}
+
+	// The glow of a traffic cone's lamp: a bright middle, a soft edge and four points, as on the game's small picture of it.
+	IDirect3DTexture9* ignition_inject::cone_lamp_texture(IDirect3DDevice9* dev)
+	{
+		if (m_cone_lamp_texture) {
+			return m_cone_lamp_texture;
+		}
+		constexpr int SIZE = 256;
+		D3DLOCKED_RECT rect{};
+		if (FAILED(dev->CreateTexture(SIZE, SIZE, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &m_cone_lamp_texture, nullptr))
+			|| FAILED(m_cone_lamp_texture->LockRect(0, &rect, nullptr, 0))) {
+			return m_cone_lamp_texture;
+		}
+		for (int y = 0; y < SIZE; ++y)
+		{
+			auto* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(rect.pBits) + y * rect.Pitch);
+			for (int x = 0; x < SIZE; ++x)
+			{
+				const float dx = fabsf((static_cast<float>(x) + 0.5f) / SIZE * 2.0f - 1.0f), dy = fabsf((static_cast<float>(y) + 0.5f) / SIZE * 2.0f - 1.0f);
+				const float out = std::min(1.0f, sqrtf(dx * dx + dy * dy)), edge = 1.0f - out;
+				const float t = std::clamp((0.46f - out) / 0.46f, 0.0f, 1.0f), middle = t * t * (3.0f - 2.0f * t);
+				const float points = (expf(-dy * 34.0f) + expf(-dx * 34.0f)) * edge * edge * 0.6f;
+				const float all = std::clamp(middle * 0.65f + edge * edge * 0.45f + points, 0.0f, 1.0f);
+				const float pale = std::clamp(middle * 0.8f + points * 0.5f, 0.0f, 1.0f), level = sqrtf(all) * 255.0f;
+				const auto part = [&](const float from, const float to) { return static_cast<uint32_t>(level * (from + (to - from) * pale)); };
+				row[x] = D3DCOLOR_ARGB(static_cast<uint32_t>(level), part(1.0f, 1.0f), part(0.66f, 0.90f), part(0.10f, 0.55f));
+			}
+		}
+		m_cone_lamp_texture->UnlockRect(0);
+		return m_cone_lamp_texture;
 	}
 
 	// The lamps themselves: quads that add their colour, which Remix takes for something that glows.
@@ -2910,55 +2968,38 @@ namespace comp
 					v.push_back(c);
 				}
 			}
-			apply_material(dev, { game::face_blend::additive, 0xFF, false }, front ? 0x00FFF0D0u : 0x00FF1808u);
+			apply_material(dev, { game::face_blend::additive, static_cast<uint8_t>(front ? 0xD0 : 0xFF), false }, front ? 0x00FFF0D0u : 0x00FF1808u);
 			dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(v.size() / 3), v.data(), sizeof(ffp_vertex));
 		}
 	}
 
-	// The lamp of the lighthouse on the Caribbean track, an object of its own. At night it turns.
-	void ignition_inject::turn_beacon(const game::ign_object* obj, D3DMATRIX& world)
+	// The lamp of the lighthouse on the Caribbean track is an object of its own. At night its beams turn.
+	void ignition_inject::find_beacon(const game::ign_object* obj, const D3DMATRIX& world)
 	{
-		constexpr int32_t CARIBBEAN = 2, X = 30111, Y = -926, Z = 25116, NEAR_BY = 4;
+		constexpr int32_t CARIBBEAN = 2, X = 30111, Y = -926, Z = 25116, NEAR_BY = 40;
 		constexpr uint64_t TURN_MS = 12000;
-		if (s_level != CARIBBEAN || m_menu_shown || comp::weather::chosen_time() != comp::weather::daytime::night
-			|| abs(obj->pos_x - X) > NEAR_BY || abs(obj->pos_y - Y) > NEAR_BY || abs(obj->pos_z - Z) > NEAR_BY) {
+		if (obj->mesh->vertex_count != 8 || abs(obj->pos_x - X) > NEAR_BY || abs(obj->pos_y - Y) > NEAR_BY || abs(obj->pos_z - Z) > NEAR_BY
+			|| m_menu_shown || game::weather::level() != CARIBBEAN || comp::weather::chosen_time() != comp::weather::daytime::night) {
 			return;
 		}
-		const float angle = static_cast<float>(GetTickCount64() % TURN_MS) / TURN_MS * 6.2831853f, c = cosf(angle), s = sinf(angle);
-		for (int r = 0; r < 3; ++r)
-		{
-			const float x = world.m[r][0], z = world.m[r][2];
-			world.m[r][0] = x * c - z * s;
-			world.m[r][2] = x * s + z * c;
-		}
-		m_beacon = { true, { world._41, world._42, world._43 }, { world._11, world._12, world._13 } };
+		const float angle = static_cast<float>(GetTickCount64() % TURN_MS) / TURN_MS * 6.2831853f;
+		m_beacon = { true, { world._41, world._42, world._43 }, { cosf(angle), 0.0f, sinf(angle) } };
 	}
 
-	// Two beams, one to each side. Takes the number of lights so far and returns the new one.
-	DWORD ignition_inject::light_beacon(IDirect3DDevice9* dev, DWORD count)
+	// Two beams, one to each side.
+	void ignition_inject::light_beacon()
 	{
-		constexpr float GLASS = 72.0f, DOWN = 0.16f;      // the light starts outside the glass of the lantern room
+		constexpr float RADIUS = 0.87f, REACH = 20000.0f, GLASS = 72.0f, DOWN = 0.16f;      // it starts outside the glass of the lantern room
 		if (!m_beacon.lit) {
-			return count;
+			return;
 		}
 		const auto& b = m_beacon;
 		for (const float side : { -1.0f, 1.0f })
 		{
-			D3DLIGHT9 light{};
-			light.Type = D3DLIGHT_SPOT;
-			light.Diffuse = { 1.0f, 0.86f, 0.6f, 1.0f };
-			light.Direction = { b.ahead.x * side, b.ahead.y * side - DOWN, b.ahead.z * side };
-			light.Position = { b.at.x + b.ahead.x * side * GLASS, b.at.y, b.at.z + b.ahead.z * side * GLASS };
-			light.Range = 20000.0f;
-			light.Falloff = 1.0f;
-			light.Attenuation0 = 1.0f;
-			light.Theta = 0.12f;
-			light.Phi = 0.50f;
-			if (SUCCEEDED(dev->SetLight(count, &light)) && SUCCEEDED(dev->LightEnable(count, TRUE))) {
-				++count;
-			}
+			const lights::cone shape{ { b.ahead.x * side, -DOWN, b.ahead.z * side }, 0.50f, 0.12f };
+			lights::add(lights::beacon + (side > 0.0f ? 1 : 0), { b.at.x + b.ahead.x * side * GLASS, b.at.y, b.at.z + b.ahead.z * side * GLASS },
+				RADIUS, REACH, { 1.0f, 0.86f, 0.6f }, &shape);
 		}
-		return count;
 	}
 
 	// What the haze shows of the beams: strips that turn their wide side to the eye, and a glare when one points at it.
@@ -3180,7 +3221,9 @@ namespace comp
 		uint32_t draws = 0, vertices = 0;
 		const uint32_t game_draws_before_us = s_game_draws_this_frame;
 
-		const DWORD lights = light_beacon(dev, set_headlights(dev));
+		light_cars();
+		light_cone_lamps();
+		light_beacon();
 		const bool night = comp::weather::chosen_time() == comp::weather::daytime::night;
 
 		s_injecting = true;
@@ -3189,8 +3232,8 @@ namespace comp
 			-(view._41 * view._11 + view._42 * view._12 + view._43 * view._13),
 			-(view._41 * view._21 + view._42 * view._22 + view._43 * view._23),
 			-(view._41 * view._31 + view._42 * view._32 + view._43 * view._33) };
-		constexpr DWORD SUN = 40;                    // well after the headlights
-		const bool has_sun = basic_sky::draw(dev, eye, SUN);
+		basic_sky::draw(dev, eye);
+		lights::finish();
 		for (const auto& inst : m_queue)
 		{
 			if ((inst.piece && std::ranges::all_of(inst.geometry->parts, [](const mesh_part& p) { return p.merged; }))
@@ -3243,9 +3286,7 @@ namespace comp
 		// After the world, so translucent particles composite over it.
 		m_last_sprites = 0;
 		dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
-		if (lights) {
-			draw_lamps(dev);
-		}
+		draw_lamps(dev);
 		draw_beacon(dev, eye);
 		if (!m_sprites.empty()) {
 			submit_sprites(dev, view);
@@ -3266,12 +3307,6 @@ namespace comp
 		}
 		s_injecting = false;
 
-		for (DWORD i = 0; i < lights; ++i) {
-			dev->LightEnable(i, FALSE);
-		}
-		if (has_sun) {
-			dev->LightEnable(SUN, FALSE);
-		}
 		m_state_block->Apply();
 		screen_fit::s_submitting = false;
 		screen_fit::on_world_submitted();

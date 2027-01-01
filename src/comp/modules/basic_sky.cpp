@@ -1,5 +1,6 @@
 #include "std_include.hpp"
 #include "basic_sky.hpp"
+#include "lights.hpp"
 
 #include <future>
 #include <sstream>
@@ -498,14 +499,14 @@ namespace comp::basic_sky
 		set_exposure(g_share < 1.0f ? mix(g_shown.look.exposure, g_next.look.exposure, g_share) : g_shown.look.exposure, set);
 	}
 
-	bool draw(IDirect3DDevice9* dev, const D3DVECTOR& camera, const DWORD light)
+	void draw(IDirect3DDevice9* dev, const D3DVECTOR& camera)
 	{
 		if (!g_was_active || !g_ready || !upload(dev, g_shown)) {
-			return false;
+			return;
 		}
 		auto* mesh = dome_buffer(dev);
 		if (!mesh) {
-			return false;
+			return;
 		}
 		const bool fading = g_share < 1.0f && upload(dev, g_next);
 
@@ -555,14 +556,6 @@ namespace comp::basic_sky
 
 		const auto from = towards(mix(a.up, b.up, share), mix(a.turn, b.turn, share));
 		const rgb strength = mix(a.light, b.light, share);
-		// Remix keeps a light for good once it has been the same for long, unless the Remix API could tell it not to.
-		static bool odd = false;
-		odd = !odd;
-		const float nudge = g_runtime == runtime::unknown && odd ? 0.0001f : 0.0f;
-		D3DLIGHT9 sun{};
-		sun.Type = D3DLIGHT_DIRECTIONAL;
-		sun.Diffuse = { strength.r, strength.g, strength.b, 1.0f };
-		sun.Direction = { -from.x + nudge, -from.y, -from.z };
-		return SUCCEEDED(dev->SetLight(light, &sun)) && SUCCEEDED(dev->LightEnable(light, TRUE));
+		lights::add_distant(lights::sun, { -from.x, -from.y, -from.z }, { strength.r, strength.g, strength.b });
 	}
 }

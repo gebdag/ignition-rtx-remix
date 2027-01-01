@@ -2,6 +2,7 @@
 #include "weather.hpp"
 
 #include "basic_sky.hpp"
+#include "lights.hpp"
 #include "../game/game.hpp"
 #include "../game/weather.hpp"
 #include "comp/settings.hpp"
@@ -21,9 +22,10 @@ namespace comp::weather
 		using init_fn = int(__stdcall*)(const init_info*, void**);
 
 		constexpr uint64_t API_VERSION = 1000ull << 16;
-		constexpr size_t TABLE_ROOM = 256, SET_CONFIG = 12, SET_GAME_VALUE = 36;
+		constexpr size_t TABLE_ROOM = 256, SET_CONFIG = 12, SET_GAME_VALUE = 36,
+			CREATE_LIGHT = 8, DESTROY_LIGHT = 10, DRAW_LIGHT = 11, UPDATE_LIGHT = 34;
 		constexpr size_t FILLED[] = { 1, 2, 3, 5, 7, 8, 10, 11, SET_CONFIG, SET_GAME_VALUE }, EMPTY[] = { 4, 6, 9 };
-		constexpr size_t STANDARD_SET_CONFIG = 10, STANDARD_FILLED[] = { 1, 2, 3, 4, 6, 7, 8, 9, STANDARD_SET_CONFIG }, STANDARD_EMPTY[] = { 5, 36, 40 };
+		constexpr size_t STANDARD_CREATE_LIGHT = 7, STANDARD_DESTROY_LIGHT = 8, STANDARD_DRAW_LIGHT = 9, STANDARD_SET_CONFIG = 10, STANDARD_FILLED[] = { 1, 2, 3, 4, 6, 7, 8, 9, STANDARD_SET_CONFIG }, STANDARD_EMPTY[] = { 5, 36, 40 };
 
 		// The game must have a device and be drawing before anything may be sent.
 		constexpr int FIRST_TRY = 60, BETWEEN_TRIES = 120, TRIES = 5;
@@ -70,7 +72,7 @@ namespace comp::weather
 			if (std::ranges::all_of(STANDARD_FILLED, filled) && std::ranges::none_of(STANDARD_EMPTY, filled))
 			{
 				set_config = reinterpret_cast<set_fn>(table[STANDARD_SET_CONFIG]);
-				set_config("rtx.suppressLightKeeping", "True");
+				lights::connect(table[STANDARD_CREATE_LIGHT], nullptr, table[STANDARD_DESTROY_LIGHT], table[STANDARD_DRAW_LIGHT]);
 				basic_sky::runtime_is(basic_sky::runtime::standard);
 				say("connected to the Remix API of standard RTX Remix", shared::common::LOG_TYPE::LOG_TYPE_GREEN);
 				return false;
@@ -84,8 +86,7 @@ namespace comp::weather
 			basic_sky::runtime_is(basic_sky::runtime::plus);
 			set_config = reinterpret_cast<set_fn>(table[SET_CONFIG]);
 			set_game_value = reinterpret_cast<set_fn>(table[SET_GAME_VALUE]);
-			// Remix keeps a light that is switched off, which would leave the headlights on after a change of the weather.
-			set_config("rtx.suppressLightKeeping", "True");
+			lights::connect(table[CREATE_LIGHT], table[UPDATE_LIGHT], table[DESTROY_LIGHT], table[DRAW_LIGHT]);
 			say("connected to the Remix API", shared::common::LOG_TYPE::LOG_TYPE_GREEN);
 			return true;
 		}
@@ -287,6 +288,8 @@ namespace comp::weather
 				}
 			}
 
+			bool under_way() const { return m_share >= 0.0f && m_share < 1.0f; }
+
 		private:
 			static constexpr const char* WEATHER = "rtx.weather.gameWeather";
 			static constexpr const char* OUTGOING = "rtx.weather.gameWeatherOutgoing";
@@ -421,6 +424,17 @@ namespace comp::weather
 		if (!plus) {
 			return;
 		}
+		// Remix's haze lights the air from every lamp at every pixel, which takes most of a frame at night. So it is off, and where
+		// the weather has fog, which is part of it, it goes without the lamps.
+		static int haze = -1;
+		const bool fog = now.what != look::usual && now.what != look::clear;
+		if (const int wanted = fog || (haze > 0 && shown.under_way()); wanted != haze)
+		{
+			set("rtx.atmosphere.aerialPerspectiveLocalLights", "False");
+			set("rtx.atmosphere.aerialPerspective", wanted ? "True" : "False");
+			haze = wanted;
+		}
+
 		if (!enabled())
 		{
 			// Switched off in the menu: Remix would keep the last weather.
