@@ -140,7 +140,9 @@ namespace comp::game::normals
 
 	// The corners of every triangle the mesh draws, in the order of its faces, with y pointing up.
 	// `solid`, when asked for, tells of each triangle whether it is opaque: 2 all over, 1 but for holes.
-	inline void append_corners(const ign_mesh* mesh, const point& at, std::vector<point>& out, std::vector<uint8_t>* solid = nullptr)
+	// `faces`: which of the mesh's faces it is.
+	inline void append_corners(const ign_mesh* mesh, const point& at, std::vector<point>& out, std::vector<uint8_t>* solid = nullptr,
+		std::vector<int32_t>* faces = nullptr)
 	{
 		const auto* v = mesh_vertices(mesh);
 		const auto* cur = static_cast<const uint8_t*>(mesh_faces(mesh));
@@ -166,6 +168,9 @@ namespace comp::game::normals
 			if (std::all_of(c, c + 3, [&](const int32_t k) { return k >= 0 && k < mesh->vertex_count; })) {
 				for (const int32_t k : c) {
 					out.push_back({ at.x + v[k].x, at.y - v[k].y, at.z + v[k].z });
+				}
+				if (faces) {
+					faces->push_back(i);
 				}
 				if (solid) {
 					const auto material = face_material_for(op);

@@ -29,6 +29,8 @@ namespace comp::settings
 				{ "Ignition", "FovScale", GRAPHICS, "FOV scale", "1 is the original field of view. Lower values widen it.", number, at_once, 1, 0.5f, 2, "%.2f" },
 				{ "Ignition", "RenderRateMultiplier", GRAPHICS, "Frame rate multiplier", "Multiplies the original 36 fps limit. Game speed is not affected.", number, at_once, 2, 1, 6, "%.1fx" },
 				{ "Ignition", "SmoothMotion", GRAPHICS, "Smooth motion", "Interpolates cars, camera and moving objects between physics steps, evens out frame times and reduces input lag.", toggle, at_once, 1 },
+				{ "Ignition", "Camera", GRAPHICS, "Camera", "Press Tab during a race to switch. Chase follows behind the car. Close chase is based on an unused camera in the game.",
+				  whole, at_once, 0, 0, 2, "%.0f", "Original\0Chase\0Close chase\0" },
 
 				{ "Ignition", "GroundLift", CARS, "Fix sunken wheels", "Stops wheels from sinking into the road on slopes.", toggle, at_once, 1 },
 				{ "Ignition", "BodyLeanLimit", CARS, "Body roll limit", "Limits how far the car body leans, so the tyres don't clip through it. 0 uses the original behaviour.", number, at_once, 2, 0, 35, "%.1f degrees" },

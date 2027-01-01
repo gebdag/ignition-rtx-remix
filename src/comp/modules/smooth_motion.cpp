@@ -3,6 +3,7 @@
 
 #include <unordered_map>
 
+#include "camera.hpp"
 #include "../game/game.hpp"
 #include "../game/pacer.hpp"
 #include "../settings.hpp"
@@ -461,7 +462,16 @@ namespace comp::smooth_motion
 			if (!on() || !count)
 			{
 				s_moved.clear();
+				const int32_t all = cars();         // 0 as well when there are no cameras yet
+				std::vector<uint8_t> kept;
+				if (all) {
+					kept.assign(camera(0), camera(all));
+				}
+				comp::camera::place(elapsed);
 				render(elapsed);
+				if (all && all == cars()) {
+					memcpy(camera(0), kept.data(), kept.size());
+				}
 				return;
 			}
 
@@ -512,6 +522,7 @@ namespace comp::smooth_motion
 			s_placing_cars = false;
 			at<int32_t>(g_current) = current;
 
+			comp::camera::place(elapsed);
 			s_drawing = true;
 			render(elapsed);
 			s_drawing = false;

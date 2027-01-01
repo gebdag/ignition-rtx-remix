@@ -22,6 +22,7 @@ Ign_3dfx.exe -> glide2x.dll (nGlide) -> d3d9.dll (this mod) -> d3d9_remix.dll (R
 - Water with moving waves, floating boats and foam on the Caribbean track, if the installed mod has it (`WaterWaves`)
 - Higher frame rate than the original 36 fps, at the same game speed (`RenderRateMultiplier`)
 - Smooth motion of cars, camera and moving objects at any frame rate, with even frame times and less input lag (`SmoothMotion`)
+- Two chase cameras behind the car. Press Tab during a race to switch between them and the original camera (`Camera`)
 - Fixed wheels sinking into the road and clipping through the car body (`GroundLift`, `BodyLeanLimit`)
 
 **HUD and menus**
